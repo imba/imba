@@ -488,8 +488,8 @@ export function render(root,content,options = {},stack = {}){
 };
 
 export function unwrap(parent,subsel){
-	let pars = parent.split(',');
-	let subs = subsel.split(',');
+	let pars = splitSelectors(parent);
+	let subs = splitSelectors(subsel);
 	
 	let sels = [];
 	
