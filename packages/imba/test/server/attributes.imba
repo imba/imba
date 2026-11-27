@@ -126,7 +126,7 @@ check "elements without attributes share one empty object until an attribute is 
 	a.setAttribute('title','x')
 	b.removeAttribute('title')
 	assert.notEqual a.attributes, b.attributes
-	assert.equal b.getAttribute('title'), undefined
+	assert.strictEqual b.getAttribute('title'), null
 	b.dataset.id = '7'
 	assert.equal String(a), '<div title="x"></div>'
 	assert.equal String(b), '<span data-id="7"></span>'

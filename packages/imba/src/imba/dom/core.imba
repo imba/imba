@@ -126,6 +126,59 @@ class AttributeTokenList
 	def toString
 		self.value
 
+# Gives the class names of the element `el` as one text.
+def classText el
+	el.##classList ? el.##classList.toString() : (el.#cls ? el.#cls.trim() : '')
+
+def setClassText el, text
+	if el.##classList
+		el.##classList.classes = text.split(' ')
+	else
+		el.#cls = text
+
+# Gives the text of the style attribute of the element `el`: the text that
+# setAttribute stored, then the declarations that code set on `style`.
+def styleText el
+	let own = el.attributes.style
+	let rules = el.##style ? el.##style.toString() : ''
+	if own and rules
+		return own + (/;\s*$/.test(own) ? ' ' : '; ') + rules
+	rules or own or ''
+
+# These functions get a valid attribute name in the case that the element
+# stores. The attribute names of the IDL properties are such names.
+
+# Stores the attribute `name` of the element `el`. The class names hold the
+# `class` attribute. The text of the `style` attribute replaces the
+# declarations of `style`, as in the browser.
+def storeAttribute el, name, value
+	if name == 'class'
+		setClassText(el,value)
+		return
+	el.##style.#clear! if name == 'style' and el.##style
+	el.attributes = {} if el.attributes === NO_ATTRIBUTES
+	el.attributes[name] = value
+	return
+
+# Removes the attribute `name` of the element `el`.
+def deleteAttribute el, name
+	if name == 'class'
+		setClassText(el,'')
+		return
+	el.##style.#clear! if name == 'style' and el.##style
+	delete el.attributes[name] unless el.attributes === NO_ATTRIBUTES
+	return
+
+# Gives the value of the attribute `name` of the element `el`, or null. The
+# server writes no empty `class` or `style` attribute, so an empty one gives null.
+def readAttribute el, name
+	if name == 'class'
+		return classText(el) or null
+	if name == 'style'
+		return styleText(el) or null
+	let attrs = el.attributes
+	HAS_OWN.call(attrs,name) ? attrs[name] : null
+
 # Returns the property descriptor of the IDL property `name`.
 # `members` holds the types of the IDL properties of the interface, as in schema.mjs.
 def idlDescriptor name, members
@@ -137,50 +190,50 @@ def idlDescriptor name, members
 	let getter
 	let setter = do(value)
 		if nullable and value == null
-			this.removeAttribute(attr)
+			deleteAttribute(this,attr)
 		else
-			this.setAttribute(attr,String(value))
+			storeAttribute(this,attr,String(value))
 
 	if kind == 's' or kind == 'u'
 		# The server has no base URL: a URL property returns the attribute value.
-		getter = do this.getAttribute(attr) ?? empty
+		getter = do readAttribute(this,attr) ?? empty
 	elif kind == 'e'
 		getter = do
-			let value = this.getAttribute(attr)
+			let value = readAttribute(this,attr)
 			value == null ? (details[0] ?? empty) : String(value).toLowerCase!
 	elif kind == 't'
 		getter = do new AttributeTokenList(this,attr)
 	elif kind == 'b'
-		getter = do this.hasAttribute(attr)
-		setter = do(value) value ? this.setAttribute(attr,'') : this.removeAttribute(attr)
+		getter = do readAttribute(this,attr) != null
+		setter = do(value) value ? storeAttribute(this,attr,'') : deleteAttribute(this,attr)
 	elif kind == 'h'
 		getter = do
-			let value = this.getAttribute(attr)
+			let value = readAttribute(this,attr)
 			return no if value == null
 			String(value).toLowerCase! == 'until-found' ? 'until-found' : yes
 		setter = do(value)
 			if typeof value == 'string' and value.toLowerCase! == 'until-found'
-				this.setAttribute(attr,'until-found')
+				storeAttribute(this,attr,'until-found')
 			elif value
-				this.setAttribute(attr,'')
+				storeAttribute(this,attr,'')
 			else
-				this.removeAttribute(attr)
+				deleteAttribute(this,attr)
 	elif kind == 'k'
 		let [whenTrue,whenFalse,absent] = details
 		getter = do
-			let value = String(this.getAttribute(attr) ?? '').toLowerCase!
+			let value = String(readAttribute(this,attr) ?? '').toLowerCase!
 			value == whenTrue ? yes : (value == whenFalse ? no : absent)
-		setter = do(value) this.setAttribute(attr,value ? whenTrue : whenFalse)
+		setter = do(value) storeAttribute(this,attr,value ? whenTrue : whenFalse)
 	elif kind == 'l'
 		getter = do
-			let value = parseInt(this.getAttribute(attr),10)
+			let value = parseInt(readAttribute(this,attr),10)
 			Number.isNaN(value) ? (details[0] ?? 0) : value
-		setter = do(value) this.setAttribute(attr,String(value | 0))
+		setter = do(value) storeAttribute(this,attr,String(value | 0))
 	elif kind == 'd'
 		getter = do
-			let value = parseFloat(this.getAttribute(attr))
+			let value = parseFloat(readAttribute(this,attr))
 			Number.isFinite(value) ? value : (details[0] ?? 0)
-		setter = do(value) this.setAttribute(attr,String(Number(value)))
+		setter = do(value) storeAttribute(this,attr,String(Number(value)))
 	elif kind == 'text'
 		getter = do this.textContent ?? ''
 		setter = do(value) this.textContent = String(value)
@@ -202,7 +255,7 @@ def idlDescriptor name, members
 			(this[STATE] ||= {})[name] = value
 			if holder
 				if value === '' and holderAttr
-					this.removeAttribute(holderAttr)
+					deleteAttribute(this,holderAttr)
 				else
 					this[holder] = value
 	# An IDL property is enumerable, as in the browser (WebIDL).
@@ -431,6 +484,12 @@ export class StyleDeclaration
 	def setProperty name, value
 		self[name] = value
 
+	# Removes all declarations.
+	def #clear
+		for own key of self
+			delete self[key]
+		return
+
 	def toString
 		let items = []
 		for own k,v of self
@@ -438,17 +497,90 @@ export class StyleDeclaration
 				items.push("{cssPropertyName(k)}: {v}")
 		return items.join(';')
 
-class DataSet
-	static def wrap node
-		node.attributes = {} if node.attributes === NO_ATTRIBUTES
-		new Proxy(node.attributes,new DataSet)
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
+const HAS_OWN = Object.prototype.hasOwnProperty
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 
-	def set target, key, value
-		target["data-" + key] = value
-		return true
+def invalidAttributeName name
+	new DOMException("'{name}' is not a valid attribute name.",'InvalidCharacterError')
+
+# Gives `name` in ASCII lowercase.
+def asciiLowercase name
+	let i = name.length
+	while i > 0
+		let code = name.charCodeAt(--i)
+		if code <= 90 and code >= 65
+			return name.replace(/[A-Z]+/g) do(m) m.toLowerCase!
+	return name
+
+# Gives the attribute name that setAttribute stores, in ASCII lowercase if `lower`
+# is yes. As in the browser, a name that is empty or has a space, NULL, `/`, `=`
+# or `>` throws an InvalidCharacterError. Such a name would break the HTML.
+def checkedAttributeName name, lower
+	name = String(name)
+	let i = name.length
+	let upper = no
+	throw invalidAttributeName(name) if i == 0
+	while i > 0
+		let code = name.charCodeAt(--i)
+		continue if code > 90
+		if code >= 65
+			upper = yes
+		elif code == 32 or code == 47 or code == 61 or code == 62 or code == 0 or code == 9 or code == 10 or code == 12 or code == 13
+			throw invalidAttributeName(name)
+	lower and upper ? asciiLowercase(name) : name
+
+# Gives the attribute name of the dataset key `key`: `fooBar` gives `data-foo-bar`.
+def dataAttributeName key
+	'data-' + key.replace(/[A-Z]/g) do(m) '-' + m.toLowerCase!
+
+# Gives the dataset key of the attribute `name`: `data-foo-bar` gives `fooBar`.
+# Gives null if `name` is not the name of a data attribute.
+def datasetKey name
+	return null unless name.startsWith('data-') and !(/[A-Z]/).test(name)
+	name.slice(5).replace(/-([a-z])/g) do(m,letter) letter.toUpperCase!
+
+# The proxy handler of `dataset` (DOMStringMap in the browser). Each key is a
+# data attribute of the element: `dataset.fooBar` is the attribute `data-foo-bar`.
+class DataSet
+	def constructor el
+		self.el = el
+
+	# Gives the value of the data attribute of `key`, or null.
+	def #value key
+		return null unless typeof key == 'string'
+		let name = dataAttributeName(key)
+		datasetKey(name) === key ? el.getAttribute(name) : null
 
 	def get target, key
-		target["data-" + key]
+		self.#value(key) ?? target[key]
+
+	def set target, key, value
+		return Reflect.set(target,key,value) unless typeof key == 'string'
+		if (/-[a-z]/).test(key)
+			throw new DOMException("'{key}' is not a valid name for a data attribute.",'SyntaxError')
+		el.setAttribute(dataAttributeName(key),value)
+		return yes
+
+	def has target, key
+		self.#value(key) != null or Reflect.has(target,key)
+
+	def deleteProperty target, key
+		return Reflect.deleteProperty(target,key) unless typeof key == 'string'
+		el.removeAttribute(dataAttributeName(key))
+		return yes
+
+	def ownKeys target
+		let keys = []
+		for own name of el.attributes
+			let key = datasetKey(name)
+			keys.push(key) unless key == null
+		return keys
+
+	def getOwnPropertyDescriptor target, key
+		let value = self.#value(key)
+		return Reflect.getOwnPropertyDescriptor(target,key) if value == null
+		{value: value, writable: yes, enumerable: yes, configurable: yes}
 
 const contextHandler =
 	def get target, name
@@ -989,6 +1121,9 @@ export class Element < Node
 	get nodeType
 		1
 
+	get namespaceURI
+		HTML_NAMESPACE
+
 	# The class names are one string (#cls) until code reads classList.
 	# Then the DOMTokenList holds them.
 	get classList
@@ -1005,7 +1140,7 @@ export class Element < Node
 		setAttribute('style',value == null ? '' : String(value))
 
 	get dataset
-		##dataset ||= DataSet.wrap(self)
+		##dataset ||= new Proxy({},new DataSet(self))
 
 	get richValue
 		value
@@ -1068,34 +1203,36 @@ export class Element < Node
 		return node
 
 	# Stores the value as a string, as the browser does: `null` gives the text "null".
-	def setAttribute key, value
-		self.attributes = {} if self.attributes === NO_ATTRIBUTES
-		self.attributes[key] = String(value)
-		self
+	# An HTML element stores the name in ASCII lowercase.
+	def setAttribute name, value
+		storeAttribute(self,checkedAttributeName(name,yes),String(value))
+		return
 
 	# The HTML has the qualified name `name`, such as `xlink:href`. The browser gets
 	# the namespace `ns` from the prefix when it parses the HTML.
 	def setAttributeNS ns, name, value
-		self.setAttribute(name,value)
+		storeAttribute(self,checkedAttributeName(name,no),String(value))
+		return
 
 	# Sets the attribute `prefix:name`, such as `xlink:href`. `null` and `undefined` remove it.
 	def setns$ prefix, name, value
 		self.setAttr$(prefix + ':' + name,value)
 
-	def getAttribute key
-		self.attributes ? self.attributes[key] : undefined
+	# Gives the value of the attribute `name`, or null.
+	def getAttribute name
+		readAttribute(self,asciiLowercase(String(name)))
 
-	def hasAttribute key
-		self.attributes[key] !== undefined
+	def hasAttribute name
+		readAttribute(self,asciiLowercase(String(name))) != null
 
-	# Returns the attribute `name` in the namespace `ns`.
+	# Gives the value of the attribute `name` in the namespace `ns`, or null.
 	def getAttributeNS ns, name
 		let prefix = ATTRIBUTE_PREFIXES[ns]
-		self.getAttribute(prefix ? prefix + ':' + name : name)
+		readAttribute(self,prefix ? prefix + ':' + name : String(name))
 
-	def removeAttribute key
-		delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
-		true
+	def removeAttribute name
+		deleteAttribute(self,asciiLowercase(String(name)))
+		return
 
 	# noop
 	def addEventListener
@@ -1191,7 +1328,7 @@ export class Element < Node
 		let typ = self.nodeName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
-		let cls = ##classList ? ##classList.toString! : (#cls ? #cls.trim! : '')
+		let cls = classText(self)
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
@@ -1229,10 +1366,7 @@ export class Element < Node
 				out.html += ' ' + key + '="' + escapeAttributeValue(value) + '"'
 
 		if style
-			let rules = style.toString!
-			let own = attrs.style
-			rules = own + (/;\s*$/.test(own) ? ' ' : '; ') + rules if own and rules
-			rules ||= own
+			let rules = styleText(self)
 			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules
 
 		out.html += '>'
@@ -1268,14 +1402,11 @@ export class Element < Node
 		return null
 
 	get className
-		##classList ? ##classList.toString() : (#cls ? #cls.trim() : '')
+		classText(self)
 
 	# The value becomes a string, as in the browser: `null` gives the class name "null".
 	set className value
-		if ##classList
-			##classList.classes = String(value).split(' ')
-		else
-			#cls = String(value)
+		setClassText(self,String(value))
 
 	def log ...params
 		console.log(...params)
@@ -1625,6 +1756,24 @@ def getDescriptor item,key,cache
 	getDescriptor(Reflect.getPrototypeOf(item),key,cache)
 
 export class SVGElement < Element
+
+	get namespaceURI
+		SVG_NAMESPACE
+
+	# An SVG element keeps the case of attribute names, such as `viewBox`.
+	def setAttribute name, value
+		storeAttribute(self,checkedAttributeName(name,no),String(value))
+		return
+
+	def getAttribute name
+		readAttribute(self,String(name))
+
+	def hasAttribute name
+		readAttribute(self,String(name)) != null
+
+	def removeAttribute name
+		deleteAttribute(self,String(name))
+		return
 
 	def set$ key,value
 		let cache = descriptorCache[nodeName] ||= {}
