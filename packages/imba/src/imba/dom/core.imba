@@ -77,6 +77,10 @@ export const customElements = new CustomElementRegistry
 
 export const CUSTOM_TYPES = {}
 
+# The element class for each tag name that createElement resolved.
+# defineTag removes the entries of the names that it defines.
+const ELEMENT_CLASSES = {}
+
 export def getTagType typ, klass
 
 	let name = typ
@@ -132,14 +136,19 @@ export def getSuperTagType name, klass, cmp
 
 	return typ
 
+# The HTML parser changes each carriage return to a line feed, so a carriage
+# return is written as a character reference.
+const ESCAPES = {'&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;', '\r': '&#13;'}
+const escapeChar = do(c) ESCAPES[c]
+const ATTR_SPECIAL = /[&"\r]/
+const ATTR_SPECIAL_ALL = /[&"\r]/g
+const TEXT_SPECIAL = /[&"<>\r]/
+const TEXT_SPECIAL_ALL = /[&"<>\r]/g
+
 const escapeAttributeValue = do(val)
 	let str = typeof val == 'string' ? val : String(val)
-	if str.indexOf('&') >= 0
-		str = str.replace(/\&/g,"&amp;")
-	if str.indexOf('"') >= 0
-		str = str.replace(/\"/g,"&quot;")
-	if str.indexOf('\r') >= 0
-		str = str.replace(/\r/g,"&#13;")
+	if ATTR_SPECIAL.test(str)
+		str = str.replace(ATTR_SPECIAL_ALL,escapeChar)
 	return str
 
 # Text of a script or style element must not end the element early.
@@ -157,17 +166,8 @@ const escapeTextContent = do(val, nodeName)
 	if nodeName == 'script' or nodeName == 'style'
 		return escapeRawText(str,nodeName)
 
-	if str.indexOf('&') >= 0
-		str = str.replace(/\&/g,"&amp;")
-	if str.indexOf('"') >= 0
-		str = str.replace(/\"/g,"&quot;")
-	if str.indexOf('<') >= 0
-		str = str.replace(/\</g,"&lt;")
-	if str.indexOf('>') >= 0
-		str = str.replace(/\>/g,"&gt;")
-	# The HTML parser changes each carriage return to a line feed.
-	if str.indexOf('\r') >= 0
-		str = str.replace(/\r/g,"&#13;")
+	if TEXT_SPECIAL.test(str)
+		str = str.replace(TEXT_SPECIAL_ALL,escapeChar)
 	return str
 
 # could create a fake document
@@ -200,8 +200,7 @@ export class Document
 		#location ||= new Location('http://localhost/')
 
 	def createElement name
-		# look for custom elements now?
-		let ctor = getTagType(name)
+		let ctor = ELEMENT_CLASSES[name] ||= getTagType(name)
 		let el = new ctor(name)
 		el.nodeName = name
 		return el
@@ -301,6 +300,7 @@ export class StyleDeclaration
 
 class DataSet
 	static def wrap node
+		node.attributes = {} if node.attributes === NO_ATTRIBUTES
 		new Proxy(node.attributes,new DataSet)
 
 	def set target, key, value
@@ -560,21 +560,29 @@ def adoptableHTML el
 			o += item.outerHTML
 	return o
 
+# Shared by all elements that have no attributes. setAttribute replaces it.
+const NO_ATTRIBUTES = Object.freeze({})
+
 export class Element < Node
 
 	def constructor name
 		super()
 		self.nodeName  = name
 		self.childNodes = []
-		self.attributes = {}
+		self.attributes = NO_ATTRIBUTES
 		self
 
 	def emit name, detail, o = {bubbles: true}
 		console.warn 'Element#emit not supported on node'
 		return
 
+	# The class names are one string (#cls) until code reads classList.
+	# Then the DOMTokenList holds them.
 	get classList
-		##classList ||= new DOMTokenList(self)
+		unless ##classList
+			##classList = new DOMTokenList(self, #cls ? #cls.split(' ') : [])
+			#cls = null
+		##classList
 
 	get style
 		##style ||= new StyleDeclaration
@@ -634,8 +642,9 @@ export class Element < Node
 		# attribute to null/undefined removes it rather than rendering
 		# the literal string "undefined"
 		if value === undefined or value === null
-			delete self.attributes[key]
+			delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
 		else
+			self.attributes = {} if self.attributes === NO_ATTRIBUTES
 			self.attributes[key] = value
 		self
 
@@ -649,7 +658,7 @@ export class Element < Node
 		self.getAttribute(ns + ':' + key)
 
 	def removeAttribute key
-		delete self.attributes[key]
+		delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
 		true
 
 	# noop
@@ -704,7 +713,7 @@ export class Element < Node
 
 		let v
 		let idattr = self.id
-		let cls = self.classList.toString!
+		let cls = ##classList ? ##classList.toString! : (#cls ? #cls.trim! : '')
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
@@ -725,11 +734,12 @@ export class Element < Node
 		# `imba.adopt` keeps this content when the browser sets a value with the same hash
 		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and adoptMarks
 
-		for own key,value of self.attributes
-			continue if key == 'id' and idattr
-			continue if key == 'style' and ##style
+		if self.attributes !== NO_ATTRIBUTES
+			for own key,value of self.attributes
+				continue if key == 'id' and idattr
+				continue if key == 'style' and ##style
 
-			sel += " {key}=\"{escapeAttributeValue(value)}\""
+				sel += " {key}=\"{escapeAttributeValue(value)}\""
 
 		if ##style
 			let rules = ##style.toString()
@@ -772,11 +782,13 @@ export class Element < Node
 		return null
 
 	get className
-		self.classList.toString()
+		##classList ? ##classList.toString() : (#cls ? #cls.trim() : '')
 
 	set className value
-		self.classList.classes = (value or '').split(' ')
-		self.classList.toString()
+		if ##classList
+			##classList.classes = (value or '').split(' ')
+		else
+			#cls = value or ''
 
 	def log ...params
 		console.log(...params)
@@ -1137,6 +1149,8 @@ export def createDynamic value, parent, flags, text
 		return createComponent(value,parent,flags,text)
 
 export def defineTag name, klass, options = {}
+	delete ELEMENT_CLASSES[name]
+	delete ELEMENT_CLASSES["{name}-tag"]
 	TYPES[name] = CUSTOM_TYPES[name] = {
 		idl: yes
 		name: name

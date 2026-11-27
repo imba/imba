@@ -1,6 +1,7 @@
 # Checks how the server DOM (src/imba/dom/core.imba) creates components.
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
+import {createElement,defineTag,HTMLElement as ServerHTMLElement} from '../../src/imba/dom/core'
 
 let failed = 0
 
@@ -19,6 +20,13 @@ tag nodash
 
 check "a tag without a dash in its name renders" do
 	assert.equal String(<nodash>), '<nodash-tag class="_ssr_"><b>inside</b></nodash-tag>'
+
+class LateCard < ServerHTMLElement
+
+check "createElement gives the class of a tag that is defined after the first use of its name" do
+	assert.ok !(createElement('late-card',null,null,null) isa LateCard)
+	defineTag('late-card',LateCard)
+	assert.ok createElement('late-card',null,null,null) isa LateCard
 
 tag hooks-page
 	def render

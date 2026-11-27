@@ -34,6 +34,28 @@ check "classList.remove removes the class name" do
 	el.classList.remove('b')
 	assert.equal String(el), '<div class="a c"></div>'
 
+check "classList holds the class names that className set" do
+	let el = <div>
+	el.className = 'a b'
+	assert.ok el.classList.contains('b')
+	el.classList.add('c')
+	el.classList.remove('a')
+	assert.equal el.className, 'b c'
+	assert.equal String(el), '<div class="b c"></div>'
+
+check "elements without attributes share one empty object until an attribute is set" do
+	let a = <div>
+	let b = <span>
+	assert.equal a.attributes, b.attributes
+	a.setAttribute('title','x')
+	b.removeAttribute('title')
+	assert.notEqual a.attributes, b.attributes
+	assert.equal b.getAttribute('title'), undefined
+	b.dataset.id = '7'
+	assert.equal String(a), '<div title="x"></div>'
+	assert.equal String(b), '<span data-id="7"></span>'
+	assert.equal String(<p>), '<p></p>'
+
 check "hashString gives the 32-bit FNV-1a hash in base 36" do
 	assert.equal hashString(''), (0x811c9dc5).toString(36)
 	assert.equal hashString('foobar'), (0xbf9cf968).toString(36)

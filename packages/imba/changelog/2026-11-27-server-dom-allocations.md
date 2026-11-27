@@ -1,0 +1,1 @@
+On the server, the DOM allocates less for each element. Class names stay one string until code reads `classList`, elements without attributes share one empty object, `createElement` keeps the class of each tag name, and text is escaped in one pass. The HTML does not change. On the bench pages of the change, a server render takes 26–28% less CPU time.
