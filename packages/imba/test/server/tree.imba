@@ -206,7 +206,7 @@ check "a copy keeps the attribute order, the style and the HTML of innerHTML" do
 	assert.equal svgCopy.firstChild.namespaceURI, 'http://www.w3.org/2000/svg'
 	assert.equal svgCopy.firstChild.nodeName, 'circle'
 
-check "a copy keeps the state of an input and a textarea, as in the browser" do
+check "a copy keeps the states that the browser copies: those of an input and a textarea" do
 	let input = <input type='checkbox'>
 	input.checked = yes
 	input.indeterminate = yes
@@ -230,6 +230,12 @@ check "a copy keeps the state of an input and a textarea, as in the browser" do
 		<option> 'b'
 	select.selectedIndex = 1
 	assert.equal select.cloneNode(yes).selectedIndex, 0
+	let dialog = <dialog>
+	dialog.returnValue = 'x'
+	assert.strictEqual dialog.cloneNode!.returnValue, ''
+	let audio = <audio>
+	audio.preservesPitch = no
+	assert.strictEqual audio.cloneNode!.preservesPitch, yes
 
 check "a copy of a component or a customized built-in element has its class" do
 	let box = <clone-box>

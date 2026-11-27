@@ -131,6 +131,31 @@ check "a text property sets the text of the element" do
 	node.text = 'One'
 	assert.equal String(node), '<option>One</option>'
 
+check "a state that no attribute shows has the value of a new browser element" do
+	assert.strictEqual make('input').indeterminate, no
+	assert.strictEqual make('dialog').returnValue, ''
+	assert.strictEqual make('audio').preservesPitch, yes
+	assert.strictEqual make('style').disabled, no
+	assert.strictEqual make('div').nonce, ''
+	let svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+	assert.strictEqual svg.currentScale, 1
+	assert.strictEqual svg.zoomAndPan, 2
+
+check "a state that no attribute shows converts a value to its type" do
+	let input = make('input')
+	input.indeterminate = 1
+	assert.strictEqual input.indeterminate, yes
+	let dialog = make('dialog')
+	dialog.returnValue = null
+	assert.strictEqual dialog.returnValue, 'null'
+	let audio = make('audio')
+	audio.preservesPitch = 0
+	assert.strictEqual audio.preservesPitch, no
+	assert.equal String(audio), '<audio></audio>'
+	let svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+	svg.zoomAndPan = '1'
+	assert.strictEqual svg.zoomAndPan, 1
+
 check "an element has the class of its DOM interface" do
 	let ns = 'http://www.w3.org/2000/svg'
 	assert.ok document.createElementNS(ns,'svg') isa SVGGraphicsElement

@@ -390,7 +390,9 @@ def idlDescriptor name, members
 	elif kind == 'v'
 		# The holder is the IDL property that writes the state into the HTML,
 		# like `defaultChecked` for `checked`. The parsed HTML then has the same state.
+		# A state without a holder has the value of a new element until code sets it.
 		let holder = details[0]
+		let initial = details[1]
 		let held = holder and members[holder]
 		let flag = held and (held isa Array ? held[0] : held) == 'b'
 		let holderAttr = held isa Array ? held[1] : (held and held != 'text' ? holder.toLowerCase! : null)
@@ -398,10 +400,17 @@ def idlDescriptor name, members
 			let state = this[STATE]
 			if state and Reflect.has(state,name)
 				return state[name]
-			holder ? this[holder] : undefined
+			holder ? this[holder] : initial
 		setter = do(value)
+			# The value gets the type of the state, as WebIDL converts it.
 			if holder
 				value = flag ? !!value : (value == null ? '' : String(value))
+			elif typeof initial == 'boolean'
+				value = !!value
+			elif typeof initial == 'number'
+				value = Number(value)
+			elif typeof initial == 'string'
+				value = String(value)
 			(this[STATE] ||= {})[name] = value
 			if holder
 				if value === '' and holderAttr
