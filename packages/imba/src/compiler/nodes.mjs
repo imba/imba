@@ -19092,6 +19092,11 @@ class Tag extends TagLike {
           "" + this.tvar() + this.domCall("close") + "(" + this.dvar() + ")",
         );
       } else {
+        // The code above makes the variable of the own render context only
+        // where it sets it, so a tag without such a context passes none.
+        let context = this._tagvars[InternalPrefixes.C]
+          ? "," + this.owncvar()
+          : "";
         foot.push(
           "" +
             this.bvar() +
@@ -19101,8 +19106,7 @@ class Tag extends TagLike {
             this.tvar() +
             ".setup(" +
             this.dvar() +
-            "," +
-            this.owncvar() +
+            context +
             ")",
         );
         foot.push(
