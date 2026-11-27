@@ -414,9 +414,11 @@ export def claimOverBudget
 	claim.budget < Infinity and (global.performance.now! - claim.slice) > claim.budget
 
 # Renders the components that wait, in tree order, one task per budget.
+# The setters stay replaced for the whole task, not for each component.
 export def claimDeferred
 	claim.slice = global.performance.now!
 	claim.running = yes
+	claimPatch!
 	try
 		while claim.deferred.length
 			if claimOverBudget!
@@ -442,6 +444,7 @@ export def claimDeferred
 		claim.scheduled = no
 	finally
 		claim.running = no
+		claimUnpatch!
 	return
 
 # Renders the component `comp` the first time, in claim mode.
@@ -469,7 +472,7 @@ export def claimCommit comp
 			try
 				claimFinish!
 			finally
-				claimUnpatch!
+				claimUnpatch! unless claim.running
 	return comp
 
 # Writes with an effect also when the value does not change. While a claim
