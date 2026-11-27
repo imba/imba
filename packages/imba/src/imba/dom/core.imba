@@ -95,6 +95,7 @@ export def getTagType typ, klass
 
 	if typ and !typ.klass
 		class element < getTagType(typ.up)
+		Object.defineProperty(element,'name',value: typ.name)
 		typ.klass = element
 
 	if typ and !typ.idl
@@ -962,6 +963,8 @@ export class ShadowRoot < DocumentFragment
 
 export class HTMLElement < Element
 
+export class HTMLAnchorElement < HTMLElement
+
 export class HTMLHtmlElement < HTMLElement
 	prop hmr
 
@@ -1099,6 +1102,46 @@ export class PointerEvent < MouseEvent
 export class KeyboardEvent < UIEvent
 export class CustomEvent < Event
 
+### Geometry ###
+export class DOMPoint
+	def constructor x = 0, y = 0, z = 0, w = 1
+		self.x = x
+		self.y = y
+		self.z = z
+		self.w = w
+
+	static def fromPoint o = {}
+		new self(o.x,o.y,o.z,o.w)
+
+	def toJSON
+		{x: x, y: y, z: z, w: w}
+
+# A width or height below zero puts `left` or `top` on the other side of `x` or `y`.
+export class DOMRect
+	def constructor x = 0, y = 0, width = 0, height = 0
+		self.x = x
+		self.y = y
+		self.width = width
+		self.height = height
+
+	static def fromRect o = {}
+		new self(o.x,o.y,o.width,o.height)
+
+	get left
+		Math.min(x,x + width)
+
+	get top
+		Math.min(y,y + height)
+
+	get right
+		Math.max(x,x + width)
+
+	get bottom
+		Math.max(y,y + height)
+
+	def toJSON
+		{x: x, y: y, width: width, height: height, top: top, right: right, bottom: bottom, left: left}
+
 const descriptorCache = {}
 
 def getDescriptor item,key,cache
@@ -1127,7 +1170,9 @@ export class SVGElement < Element
 			self[key] = value
 		return
 
-export class SVGSVGElement < SVGElement
+export class SVGGraphicsElement < SVGElement
+
+export class SVGSVGElement < SVGGraphicsElement
 
 	set src value
 		if #src =? value
@@ -1145,6 +1190,7 @@ TYPES['HTML'].klass = HTMLElement
 TYPES['SVG'].klass = SVGElement
 
 MAP['html'].klass = HTMLHtmlElement
+MAP['a'].klass = HTMLAnchorElement
 MAP['select'].klass = HTMLSelectElement
 MAP['input'].klass = HTMLInputElement
 MAP['textarea'].klass = HTMLTextAreaElement
@@ -1154,6 +1200,7 @@ MAP['script'].klass = HTMLScriptElement
 MAP['style'].klass = HTMLStyleElement
 MAP['link'].klass = HTMLLinkElement
 
+TYPES['SVGGraphics'].klass = SVGGraphicsElement
 MAP['svg_svg'].klass = SVGSVGElement
 
 getTagType('')
@@ -1370,3 +1417,32 @@ global.#dom = {
 	Location: Location
 	Document: Document
 }
+
+# Code for the browser reads the DOM classes as globals, for example in
+# `extend class HTMLElement` or `x isa DOMRect`. On node these globals are the
+# classes of this DOM. A global that exists stays as it is: Node has its own
+# `Event` and `CustomEvent`.
+const DOM_GLOBALS = {
+	Node: Node
+	Text: Text
+	Comment: Comment
+	Element: Element
+	DocumentFragment: DocumentFragment
+	ShadowRoot: ShadowRoot
+	Event: Event
+	UIEvent: UIEvent
+	FocusEvent: FocusEvent
+	MouseEvent: MouseEvent
+	PointerEvent: PointerEvent
+	KeyboardEvent: KeyboardEvent
+	CustomEvent: CustomEvent
+	DOMPoint: DOMPoint
+	DOMRect: DOMRect
+}
+
+# The class of each element interface in the schema, for example HTMLAnchorElement.
+for own key,typ of TYPES
+	DOM_GLOBALS[typ.name] = getTagType(key)
+
+for own name,value of DOM_GLOBALS
+	global[name] ??= value
