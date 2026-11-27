@@ -2210,6 +2210,13 @@ export class HTMLOptionElement < HTMLElement
 			out.html += ' selected=""' if want
 		return
 
+export class HTMLMediaElement < HTMLElement
+
+	# The server plays no media, so a media element stays paused, as in the
+	# browser before it plays.
+	get paused
+		yes
+
 export class HTMLScriptElement < HTMLElement
 
 	def #writeHTML out, parentName
@@ -2399,6 +2406,7 @@ Object.assign(SERVER_CLASSES,{
 	HTMLTextAreaElement: HTMLTextAreaElement
 	HTMLButtonElement: HTMLButtonElement
 	HTMLOptionElement: HTMLOptionElement
+	HTMLMediaElement: HTMLMediaElement
 	HTMLScriptElement: HTMLScriptElement
 	HTMLStyleElement: HTMLStyleElement
 	HTMLLinkElement: HTMLLinkElement
