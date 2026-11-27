@@ -3,7 +3,7 @@
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
 import {RenderContext,createRenderContext,renderer} from './context'
-import {claim,claimElementAt,claimChildren,claimHolderFor,claimMissed,claimInsert,claimBefore,claimPlace,claimNote,claimText,claimRefPlace,sameClasses} from './claim'
+import {claim,claimDOM} from './claim-state'
 
 const IEvent = window.Event
 const IUIEvent = window.UIEvent
@@ -197,8 +197,8 @@ extend class Node
 	# can override if the element itself wants ot deal with this
 	def #insertInto parent, before = null
 		if claim.depth
-			return this if claimInsert(self,parent)
-			before ||= claimBefore(parent)
+			return this if claim.insert(self,parent)
+			before ||= claim.before(parent)
 		# TODO add renderer.moving handling
 		if before
 			parent.insertBefore(self,before)
@@ -208,8 +208,8 @@ extend class Node
 
 	def #insertIntoDeopt parent, before
 		if claim.depth
-			return this if claimInsert(#domNode or self,parent)
-			before ||= claimBefore(parent)
+			return this if claim.insert(#domNode or self,parent)
+			before ||= claim.before(parent)
 		# TODO add renderer.moving handling
 		if before
 			parent.insertBefore(#domNode or self,before)
@@ -267,7 +267,7 @@ extend class Node
 
 	def #placeChild item, f, prev
 		if claim.depth and prev === undefined and ##claimAt !== undefined
-			return claimPlace(claimHolderFor(self),item)
+			return claim.place(self,item)
 
 		let type = typeof item
 
@@ -368,7 +368,7 @@ extend class Element
 	# inline in files or remove all together?
 	def text$ item
 		if claim.depth and ##claimAt !== undefined
-			claimText(self,item)
+			claim.text(self,item)
 			return this
 		self.textContent = item
 		this
@@ -441,54 +441,17 @@ extend class Element
 Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
 
-# Gives an adopted element the class of a new element: its static classes
-# `flags`. The render and other code then add their classes as they do in a
-# client render. A static class that the server HTML does not have is a repair.
-def claimClasses el, flags, svg
-	let cur = el.getAttribute('class')
-	return if sameClasses(cur,flags)
-	let have = cur ? cur.split(' ') : []
-	for name in (flags or '').split(' ')
-		if name and have.indexOf(name) == -1
-			claimNote('class',el,flags.trim!,el)
-			break
-	if flags
-		svg ? el.setAttribute('class',flags) : (el.className = flags)
-	else
-		el.removeAttribute('class')
-	return
-
-# Takes the server element at the cursor of `holder`, or makes a new one.
-def claimElement holder, name, parent, flags, text, svg
-	let el = claimElementAt(holder,name)
-	if el
-		claimChildren(el)
-		claimClasses(el,flags,svg)
-		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
-	else
-		el = svg ? makeSVGElement(name,null,flags,text) : makeElement(name,null,flags,text)
-		claimMissed(holder,el,"<{name}>")
-	if parent and parent.#appendChild
-		parent.#appendChild(el)
-	return el
-
 # Returns the element of the reference `name` (`<div$name>`) of `owner`.
 # `place` is the node that the render places the element under. During an
 # adoption, the getter of the reference takes the server element there.
 export def getReference owner, name, place
 	return owner[name] unless claim.depth
-	claim.refPlace = place
-	try
-		return owner[name]
-	finally
-		claim.refPlace = null
+	claim.reference(owner,name,place)
 
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
 export def createElement name, parent, flags, text, style, place
-	if claim.depth
-		let holder = claimHolderFor(parent or place or claimRefPlace!)
-		return claimElement(holder,name,parent,flags,text,no) if holder
+	return claim.element(name,parent,flags,text,place,no) if claim.depth
 	makeElement(name,parent,flags,text)
 
 def makeElement name, parent, flags, text
@@ -561,9 +524,7 @@ extend class SVGSVGElement
 		return
 
 export def createSVGElement name, parent, flags, text, ctx, place
-	if claim.depth
-		let holder = claimHolderFor(parent or place or claimRefPlace!)
-		return claimElement(holder,name,parent,flags,text,yes) if holder
+	return claim.element(name,parent,flags,text,place,yes) if claim.depth
 	makeSVGElement(name,parent,flags,text)
 
 def makeSVGElement name, parent, flags, text
@@ -632,66 +593,9 @@ def getCustomDescriptors el, klass
 
 	return props
 
-# Takes the server element of a component at the cursor of `holder`.
-def claimComponent holder, name, parent, flags, text
-	if typeof name != 'string'
-		if name and name.nodeName
-			name = name.nodeName
-
-	let cmpname = CustomTagToElementNames[name] or name
-	let cls = CustomTagConstructors[name]
-	let typ = cls and cls.prototype.#htmlNodeName
-	let el
-	if typ
-		# without customized built-in elements (Safari) the component is made new
-		return null unless supportsCustomizedBuiltInElements
-		el = claimElementAt(holder,typ,cmpname)
-	else
-		el = claimElementAt(holder,cmpname)
-	return null unless el
-
-	if claim.dev
-		let attrs = {}
-		for attr in el.attributes
-			attrs[attr.name] = attr.value
-		claim.snapshots.push([el,attrs])
-
-	el.##parent = parent
-	unless el.__F & $EL_INITED$
-		el.##claimAt = el.firstChild
-		el.#__init__!
-		el.##inited!
-	if el.__F & $EL_RENDERED$ and el.setup
-		# An island that `adopt` set up before: the render of the parent calls
-		# setup only when the component has one, so hide it until the end.
-		Object.defineProperty(el,'setup',value: null, configurable: yes, writable: yes)
-		claim.islands.push(el)
-	claim.mounts.push(el)
-
-	if text !== null
-		el.#getSlot('__').text$(text)
-
-	let ssr = el.getAttribute('class')
-	if flags or el.flags$ns
-		# writes the whole class, without `_ssr_`
-		el.flag$(flags or '')
-	elif ssr !== null
-		# a new component without static classes has no class
-		el.removeAttribute('class')
-	# `claimHold` shows this class again if the first render waits for a later task
-	el.##ssrClass = ssr if ssr !== el.getAttribute('class')
-	return el
-
 # Registry
 export def createComponent name, parent, flags, text, ctx, place
-	if claim.depth
-		let holder = claimHolderFor(parent or place or claimRefPlace!)
-		if holder
-			let el = claimComponent(holder,name,parent,flags,text)
-			return el if el
-			el = makeComponent(name,parent,flags,text)
-			claimMissed(holder,el,"<{name.nodeName or name}>")
-			return el
+	return claim.component(name,parent,flags,text,place) if claim.depth
 	makeComponent(name,parent,flags,text)
 
 def makeComponent name, parent, flags, text
@@ -738,11 +642,23 @@ def makeComponent name, parent, flags, text
 		el.flag$(flags or '')
 	return el
 
+# The parts of this module that the claim functions of `imba/adopt` use: they
+# make the nodes that the server HTML does not have, and find the server
+# element of a component.
+Object.assign(claimDOM,{
+	element: makeElement
+	svg: makeSVGElement
+	component: makeComponent
+	constructors: CustomTagConstructors
+	names: CustomTagToElementNames
+	builtins: supportsCustomizedBuiltInElements
+})
+
 export def createDynamic value, parent, flags, text, style, place
 	if value == null or value == undefined
 		if claim.depth
-			let holder = claimHolderFor(parent or place)
-			return claimPlace(holder,null) if holder
+			let node = claim.place(parent or place,null)
+			return node if node
 		return createComment('')
 	elif value isa Node
 		# check if node already exists somewhere else in dom

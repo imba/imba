@@ -1,7 +1,7 @@
 # imba$stdlib=1
 import {createComment} from './core'
 import {Fragment} from './fragment'
-import {claim,claimEndComment,claimHolderFor,claimParentOf} from './claim'
+import {claim} from './claim-state'
 
 class IndexedTagFragment < Fragment
 
@@ -37,15 +37,7 @@ class IndexedTagFragment < Fragment
 	def #afterVisit len
 		if #claimFirst
 			#claimFirst = no
-			# ends the inline fragments of the items first
-			let holder = claimHolderFor(self)
-			if holder
-				# items made because the server items did not fit go in now
-				let par = claimParentOf(holder)
-				let i = 0
-				while i < len
-					childNodes[i++].#insertInto(par,null)
-				#end = claimEndComment(holder,'list') unless #domFlags & $TAG_LAST_CHILD$
+			if claim.endList(self,len,'list')
 				self.length = len
 				return
 			#end = createComment('list') unless #domFlags & $TAG_LAST_CHILD$

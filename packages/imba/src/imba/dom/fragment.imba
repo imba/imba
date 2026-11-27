@@ -1,6 +1,6 @@
 # imba$stdlib=1
 import {Text,createComment,createTextNode,createSlotStart,Comment,Node} from './core'
-import {claim,claimCursor,claimEndComment,claimHolderFor,claimPlace,claimParentOf,claimRemoveRange,claimMarker as claimMarkerFor} from './claim'
+import {claim} from './claim-state'
 import {RenderContext,createRenderContext} from './context'
 import {Flags} from './flags'
 
@@ -54,13 +54,7 @@ class VirtualFragment < Fragment
 		#end = claim.depth ? null : createComment('slot')
 
 		if parent
-			let holder = claim.depth and claimHolderFor(parent)
-			if holder
-				# its children follow: the end comment is taken when the next
-				# node outside this fragment is made
-				(holder.##claimEnds ||= []).push(self)
-				#claimOwner = parent
-				#claimEndPending = yes
+			claim.fragment(self,parent) if claim.depth
 			parent.#appendChild(self)
 
 	get #parent
@@ -76,33 +70,9 @@ class VirtualFragment < Fragment
 	get #claimParent
 		#claimStart..parentNode
 
-	# Places this fragment at the cursor of `holder` during an adoption render:
-	# takes its end comment, and moves the cursor of `holder` after it.
+	# Places this fragment at the cursor of `holder` during an adoption render.
 	def #claimPlaceIn holder
-		let par = claimParentOf(holder)
-		if #end or #claimEndPending
-			yes
-		elif #isSlot and ##claimAt !== undefined
-			#end = claimEndComment(self,'slot')
-			##claimAt = null
-			let start = #claimStart
-			if start and start.parentNode == par
-				let at = claimCursor(holder)
-				if at != start and at and at.parentNode == par
-					claimRemoveRange(holder,at,start)
-				holder.##claimAt = #end.nextSibling
-		elif !#isSlot and #claimHolder
-			#end = claimEndComment(claimHolderFor(self),'slot')
-		else
-			# not adopted: its nodes go before the cursor
-			#end = createComment('slot')
-			let at = claimCursor(holder)
-			par.insertBefore(#end,at and at.parentNode == par ? at : null)
-		unless holder.#isSlot
-			parentNode = par
-			for item in childNodes
-				item.#insertInto(par,#end)
-		return self
+		claim.placeFragment(self,holder)
 
 	set textContent text
 		#textContent = text
@@ -225,7 +195,7 @@ class VirtualFragment < Fragment
 
 	def #placeChild item, f, prev
 		if claim.depth and prev === undefined and #claimHolder
-			let node = claimPlace(claimHolderFor(self),item)
+			let node = claim.place(self,item)
 			childNodes.push(node)
 			return node
 
@@ -334,12 +304,5 @@ extend class Node
 	def #createNamedSlot name
 		let slot = createSlot(0,self)
 		slot.#slotName = name
-		if claim.depth and ##claimAt !== undefined
-			# adoption: the content starts after the marker of this slot
-			let id = getAttribute('data-ssr')
-			let marker = id and claimMarkerFor((name == '__' ? id : "{id}.{name}"),self)
-			if marker
-				slot.##claimAt = marker.nextSibling
-				slot.#claimStart = marker
-				claim.holders.push(slot)
+		claim.slot(self,slot,name) if claim.depth and ##claimAt !== undefined
 		return slot
