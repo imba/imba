@@ -625,11 +625,16 @@ export class Element < Node
 
 		for own key,value of self.attributes
 			continue if key == 'id' and idattr
+			continue if key == 'style' and ##style
 
 			sel += " {key}=\"{escapeAttributeValue(value)}\""
 
 		if ##style
-			sel += " style=\"{escapeAttributeValue(##style.toString())}\""
+			let rules = ##style.toString()
+			let own = self.attributes.style
+			rules = own + (/;\s*$/.test(own) ? ' ' : '; ') + rules if own and rules
+			rules ||= own
+			sel += " style=\"{escapeAttributeValue(rules)}\"" if rules
 
 		if voidElements[typ]
 			return "<{sel}>"
