@@ -12,6 +12,7 @@ import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString} from './hash'
+import {nestingCheck,reportInvalidNesting} from './nesting'
 
 const manifest = {}
 
@@ -1864,6 +1865,7 @@ export class Element < Node
 
 	# Appends the HTML of the element and its children to `out.html`.
 	def #writeElement out
+		reportInvalidNesting(self) if nestingCheck.active
 		let typ = #elementName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
