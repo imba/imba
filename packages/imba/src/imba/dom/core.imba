@@ -1013,6 +1013,8 @@ export def defineTag name, klass, options = {}
 	if name.indexOf('-') == -1
 		componentName = klass.nodeName = "{name}-tag"
 		CustomTagToElementNames[name] = componentName
+		# createComponent creates the element by this name
+		TYPES[componentName] = TYPES[name]
 
 	if options.extends
 		proto.#htmlNodeName = options.extends
