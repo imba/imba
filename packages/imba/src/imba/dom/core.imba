@@ -383,14 +383,14 @@ export class Document
 	def createElement name
 		let ctor = ELEMENT_CLASSES[name] ||= getTagType(name)
 		let el = new ctor(name)
-		el.nodeName = name
+		el.#elementName = name
 		return el
 
 	def createElementNS ns, name
 		if ns == "http://www.w3.org/2000/svg"
 			let typ = getTagType('svg_'+name)
 			let el = new typ
-			el.nodeName = name
+			el.#elementName = name
 			return el
 		return self.createElement(name)
 
@@ -503,6 +503,13 @@ const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 
 def invalidAttributeName name
 	new DOMException("'{name}' is not a valid attribute name.",'InvalidCharacterError')
+
+# Gives `name` in ASCII uppercase.
+def asciiUppercase name
+	name.replace(/[a-z]+/g) do(m) m.toUpperCase!
+
+# The node name of each local name of an HTML element: `div` gives `DIV`.
+const HTML_NODE_NAMES = Object.create(null)
 
 # Gives `name` in ASCII lowercase.
 def asciiLowercase name
@@ -678,7 +685,7 @@ export class Node
 		''
 
 	# Appends the HTML of the node to `out.html` (an HTMLWriter).
-	# `parentName` is the node name of the parent element.
+	# `parentName` is the local name of the parent element.
 	def #writeHTML out, parentName
 		out.html += self.outerHTML
 
@@ -1039,9 +1046,8 @@ def renderDeferred comp
 # markers, a Text node that follows another Text node, or that is empty, gets
 # `<!--|-->` first, so the browser parser keeps one node for each.
 # When the writer stops in a child (renderStream), this adds the place after
-# that child to `out.frames`.
-def writeChildren el, out, from
-	let name = el.nodeName
+# that child to `out.frames`. `name` is the local name of `el`.
+def writeChildren el, out, from, name = el.localName
 	let nodes = el.childNodes
 	let len = nodes.length
 	let i = from
@@ -1107,9 +1113,11 @@ const NO_ATTRIBUTES = Object.freeze({})
 
 export class Element < Node
 
+	# `name` is the name of the tag: `div`, `circle`, or the name of a
+	# component, such as `app-link` for `<a is='app-link'>`.
 	def constructor name
 		super()
-		self.nodeName  = name
+		#elementName = name
 		self.childNodes = []
 		self.attributes = NO_ATTRIBUTES
 		self
@@ -1123,6 +1131,19 @@ export class Element < Node
 
 	get namespaceURI
 		HTML_NAMESPACE
+
+	# The name of the element in the HTML: `div`, or `a` for a component
+	# that extends `a`.
+	get localName
+		#htmlNodeName or #elementName
+
+	# An HTML element gives its local name in ASCII uppercase, as in the browser.
+	get nodeName
+		let name = #htmlNodeName or #elementName
+		name ? (HTML_NODE_NAMES[name] ||= asciiUppercase(name)) : name
+
+	get tagName
+		self.nodeName
 
 	# The class names are one string (#cls) until code reads classList.
 	# Then the DOMTokenList holds them.
@@ -1318,14 +1339,15 @@ export class Element < Node
 		self.#writeElement(out)
 
 	# Appends the HTML of the children to `out.html`. The HTML that innerHTML
-	# set comes first, then the nodes that were added after it.
-	def #writeInner out
+	# set comes first, then the nodes that were added after it. `name` is the
+	# local name of the element.
+	def #writeInner out, name
 		out.html += #innerHTML if #innerHTML
-		writeChildren(self,out,0)
+		writeChildren(self,out,0,name)
 
 	# Appends the HTML of the element and its children to `out.html`.
 	def #writeElement out
-		let typ = self.nodeName
+		let typ = #elementName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
 		let cls = classText(self)
@@ -1374,7 +1396,7 @@ export class Element < Node
 
 		let start = out.html.length
 		out.depth++
-		self.#writeInner(out)
+		self.#writeInner(out,typ)
 		out.depth--
 		# the HTML parser drops a line feed right after the start tag
 		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
@@ -1535,10 +1557,20 @@ const ATTRIBUTE_PREFIXES = {
 
 export class DocumentFragment < Element
 	def constructor
-		super('#document-fragment')
+		super()
 
 	get nodeType
 		11
+
+	get nodeName
+		'#document-fragment'
+
+	# A fragment has no tag name and no local name, as in the browser.
+	get tagName
+		undefined
+
+	get localName
+		undefined
 
 	def #writeHTML out, parentName
 		self.#writeInner(out)
@@ -1681,11 +1713,11 @@ export class HTMLStyleElement < HTMLElement
 
 		if src
 			# rewrite to a link? Too much magic?
-			nodeName = 'link'
+			#elementName = 'link'
 			setAttribute('rel','stylesheet')
 			setAttribute('href',String(src))
 			super(out,parentName)
-			nodeName = 'style'
+			#elementName = 'style'
 			return
 
 		super(out,parentName)
@@ -1760,6 +1792,13 @@ export class SVGElement < Element
 	get namespaceURI
 		SVG_NAMESPACE
 
+	# An SVG element keeps the case of its name, such as `foreignObject`.
+	get nodeName
+		self.localName
+
+	get tagName
+		self.localName
+
 	# An SVG element keeps the case of attribute names, such as `viewBox`.
 	def setAttribute name, value
 		storeAttribute(self,checkedAttributeName(name,no),String(value))
@@ -1776,7 +1815,7 @@ export class SVGElement < Element
 		return
 
 	def set$ key,value
-		let cache = descriptorCache[nodeName] ||= {}
+		let cache = descriptorCache[#elementName] ||= {}
 		let desc = getDescriptor(this,key,cache)
 
 		if !desc or !desc.set
@@ -1874,7 +1913,7 @@ export def createComponent name, parent, flags, text, ctx
 
 		if name.prototype isa HTMLElement
 			el = new name()
-			el.nodeName = name.nodeName
+			el.#elementName = name.nodeName
 
 		elif name and name.nodeName
 			name = name.nodeName
@@ -2008,7 +2047,7 @@ export def renderStream create, write, o = {}
 			out.frames = []
 			let at = frames[0]
 			out.depth = at ? at.depth : 0
-			comp.#writeHTML(out,at ? at.node.nodeName : null)
+			comp.#writeHTML(out,at ? at.node.localName : null)
 			let k = 0
 			while k < frames.length and !out.stop
 				let frame = frames[k++]
