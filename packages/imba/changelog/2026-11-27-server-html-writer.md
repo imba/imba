@@ -1,0 +1,1 @@
+On the server, each element writes its HTML into one writer, instead of returning a string that its parent joins. The HTML does not change. A parent no longer reads the `outerHTML` getter of its child elements: a tag that changes its server HTML in an `outerHTML` getter must do it in `#writeHTML(out, parentName)`, which appends the HTML to `out.html`.

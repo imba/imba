@@ -319,6 +319,10 @@ const contextHandler =
 				val = ctx[name]
 		return val
 
+# Collects the HTML that the #writeHTML methods of the nodes append to `html`.
+export class HTMLWriter
+	html = ''
+
 export class Node
 
 	def toString
@@ -326,6 +330,11 @@ export class Node
 
 	get outerHTML
 		''
+
+	# Appends the HTML of the node to `out.html` (an HTMLWriter).
+	# `parentName` is the node name of the parent element.
+	def #writeHTML out, parentName
+		out.html += self.outerHTML
 
 	def text$ item
 		self.textContent = item
@@ -477,8 +486,11 @@ export class Text < Node
 	get outerHTML
 		self.textContent
 
-# The last ` data-ssr` number in the current serialization, and the depth of
-# nested `outerHTML` calls (the number starts again at depth 0).
+	def #writeHTML out, parentName
+		out.html += escapeTextContent(self.textContent,parentName)
+
+# The last ` data-ssr` number in the current serialization, and the number of
+# elements that are open in it (the number starts again at depth 0).
 let adoptIds = 0
 let adoptDepth = 0
 # Yes while `writeHTML` writes HTML with the adoption marks.
@@ -533,12 +545,13 @@ export def writeHTML node, o = {}
 	finally
 		adoptMarks = outside
 
-# The children of `el` as HTML that the browser can adopt: a Text node that
-# follows another Text node, or that is empty, gets `<!--|-->` first, so the
-# browser parser keeps one node for each.
-def adoptableHTML el
-	let o = ""
+# Appends the children of `el` to `out.html` as HTML that the browser can
+# adopt: a Text node that follows another Text node, or that is empty, gets
+# `<!--|-->` first, so the browser parser keeps one node for each.
+def writeAdoptableChildren el, out
+	let name = el.nodeName
 	let textBefore = no
+	let write
 	for item in el.childNodes
 		let str = null
 		if typeof item == 'string'
@@ -549,16 +562,19 @@ def adoptableHTML el
 			str = String(item.textContent ?? '')
 		if str !== null
 			if str === ''
-				o += '<!--|-->'
+				out.html += '<!--|-->'
 				textBefore = no
 				continue
-			o += '<!--|-->' if textBefore
+			out.html += '<!--|-->' if textBefore
 			textBefore = yes
-			o += escapeTextContent(str,el.nodeName)
+			out.html += escapeTextContent(str,name)
 		elif item
 			textBefore = no
-			o += item.outerHTML
-	return o
+			if write = item.#writeHTML
+				write.call(item,out,name)
+			else
+				out.html += item.outerHTML
+	return
 
 # Shared by all elements that have no attributes. setAttribute replaces it.
 const NO_ATTRIBUTES = Object.freeze({})
@@ -676,21 +692,41 @@ export class Element < Node
 		#innerHTML = value
 
 	get innerHTML
-		let o = ""
+		return #innerHTML if #innerHTML
+		let out = new HTMLWriter
+		self.#writeInner(out)
+		out.html
+
+	get outerHTML
+		let out = new HTMLWriter
+		self.#writeHTML(out,null)
+		out.html
+
+	def #writeHTML out, parentName
+		self.#writeElement(out)
+
+	# Appends the HTML of the children to `out.html`.
+	def #writeInner out
 		if #innerHTML
-			return #innerHTML
+			out.html += #innerHTML
+			return
+
+		let name = self.nodeName
 
 		if self.textContent != undefined
-			return escapeTextContent(self.textContent,self.nodeName)
+			out.html += escapeTextContent(self.textContent,name)
+			return
 
 		# the browser reads the content of these elements as text: no marks
-		if adoptMarks and !textOnlyElements[self.nodeName]
-			return adoptableHTML(self)
+		if adoptMarks and !textOnlyElements[name]
+			writeAdoptableChildren(self,out)
+			return
 
 		# Adjacent text children are escaped as one string:
 		# in a script or a style, each of them can hold a part of an end tag.
 		let text = ""
-		for item,i in self.childNodes
+		let write
+		for item in self.childNodes
 			if typeof item == 'string'
 				text += item
 			elif item isa Number
@@ -698,20 +734,20 @@ export class Element < Node
 			elif item isa Text
 				text += item.textContent
 			elif item
-				o += escapeTextContent(text,self.nodeName) + item.outerHTML
-				text = ""
-		return o + escapeTextContent(text,self.nodeName)
+				if text
+					out.html += escapeTextContent(text,name)
+					text = ""
+				if write = item.#writeHTML
+					write.call(item,out,name)
+				else
+					out.html += item.outerHTML
+		out.html += escapeTextContent(text,name) if text
+		return
 
-	get outerHTML
+	# Appends the HTML of the element and its children to `out.html`.
+	def #writeElement out
 		let typ = self.nodeName
 		let nativeType = #htmlNodeName
-		let sel = "{typ}"
-
-		if nativeType
-			sel = "{nativeType} is='{typ}'"
-			typ = nativeType
-
-		let v
 		let idattr = self.id
 		let cls = ##classList ? ##classList.toString! : (#cls ? #cls.trim! : '')
 
@@ -719,8 +755,9 @@ export class Element < Node
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
 			self.dehydrate!
 
+		let adoptable = adoptMarks
 		#adoptId = null
-		if adoptMarks
+		if adoptable
 			adoptIds = 0 if adoptDepth == 0
 			if self.__slots
 				for own name,slot of self.__slots
@@ -728,37 +765,48 @@ export class Element < Node
 						#adoptId = ++adoptIds
 						break
 
-		sel += " id=\"{escapeAttributeValue(idattr)}\"" if idattr
-		sel += " class=\"{escapeAttributeValue(cls)}\"" if cls
-		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and adoptMarks
-		# `imba.adopt` keeps this content when the browser sets a value with the same hash
-		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and adoptMarks
+		if nativeType
+			out.html += "<{nativeType} is='{typ}'"
+			typ = nativeType
+		else
+			out.html += '<' + typ
 
-		if self.attributes !== NO_ATTRIBUTES
-			for own key,value of self.attributes
+		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
+		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
+		if adoptable
+			out.html += ' data-ssr="' + #adoptId + '"' if #adoptId
+			# `imba.adopt` keeps this content when the browser sets a value with the same hash
+			out.html += ' data-ssr-h="' + hashString(String(#innerHTML)) + '"' if #innerHTML
+
+		let attrs = self.attributes
+		let style = ##style
+		if attrs !== NO_ATTRIBUTES
+			for own key,value of attrs
 				continue if key == 'id' and idattr
-				continue if key == 'style' and ##style
+				continue if key == 'style' and style
+				out.html += ' ' + key + '="' + escapeAttributeValue(value) + '"'
 
-				sel += " {key}=\"{escapeAttributeValue(value)}\""
-
-		if ##style
-			let rules = ##style.toString()
-			let own = self.attributes.style
+		if style
+			let rules = style.toString!
+			let own = attrs.style
 			rules = own + (/;\s*$/.test(own) ? ' ' : '; ') + rules if own and rules
 			rules ||= own
-			sel += " style=\"{escapeAttributeValue(rules)}\"" if rules
+			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules
 
-		if voidElements[typ]
-			return "<{sel}>"
-		else
-			adoptDepth++
-			let html
-			try
-				html = self.innerHTML
-			finally
-				adoptDepth--
-			html = '\n' + html if html[0] == '\n' and leadingNewlineElements[typ]
-			return "<{sel}>{html}</{typ}>"
+		out.html += '>'
+		return if voidElements[typ]
+
+		let start = out.html.length
+		adoptDepth++
+		try
+			self.#writeInner(out)
+		finally
+			adoptDepth--
+		# the HTML parser drops a line feed right after the start tag
+		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
+			out.html = out.html.slice(0,start) + '\n' + out.html.slice(start)
+		out.html += '</' + typ + '>'
+		return
 
 	get firstChild
 		self.childNodes[0]
@@ -866,13 +914,10 @@ export class DocumentFragment < Element
 	def constructor
 		super(null)
 
-	get outerHTML
-		return self.innerHTML
+	def #writeHTML out, parentName
+		self.#writeInner(out)
 
 export class ShadowRoot < DocumentFragment
-
-	get outerHTML
-		return self.innerHTML
 
 export class HTMLElement < Element
 
@@ -886,7 +931,9 @@ export class HTMLHtmlElement < HTMLElement
 		# watch for assets that are collected etc
 		let prev = HtmlContext
 		HtmlContext = self
-		let html = super.outerHTML
+		let out = new HTMLWriter
+		self.#writeElement(out)
+		let html = out.html
 		# automatically include stylesheets?
 		# add data-hmr yes or inject hmr script if hmr?
 		let sheets = new Set
@@ -934,6 +981,9 @@ export class HTMLHtmlElement < HTMLElement
 			html = html.slice(0,pos) + '\n' + inject.join('\n') + '\n' + html.slice(pos)
 		return "<!DOCTYPE html>" + html
 
+	def #writeHTML out, parentName
+		out.html += self.outerHTML
+
 export class HTMLSelectElement < HTMLElement
 export class HTMLInputElement < HTMLElement
 export class HTMLTextAreaElement < HTMLElement
@@ -942,13 +992,13 @@ export class HTMLOptionElement < HTMLElement
 
 export class HTMLScriptElement < HTMLElement
 
-	get outerHTML
+	def #writeHTML out, parentName
 		if HtmlContext
 			(HtmlContext.scripts||=[]).push(self)
 			if global.__vite_manifest__ and global.__vite_manifest__[self.src]
 				# The HTMLElement will take care of resolving the entry
 				# to js and css files as defined in the manifest
-				return ''
+				return
 
 		if #asset
 			if #asset.js
@@ -958,11 +1008,11 @@ export class HTMLScriptElement < HTMLElement
 			else
 				console.warn "could not find browser entrypoint for {#asset.path}"
 
-		super
+		super(out,parentName)
 
 export class HTMLLinkElement < HTMLElement
 
-	get outerHTML
+	def #writeHTML out, parentName
 		if #asset
 			let rel = getAttribute('rel')
 			let href
@@ -972,7 +1022,7 @@ export class HTMLLinkElement < HTMLElement
 
 			if href
 				setAttribute('href',href)
-		super
+		super(out,parentName)
 
 export class HTMLStyleElement < HTMLElement
 
@@ -984,7 +1034,7 @@ export class HTMLStyleElement < HTMLElement
 	get src
 		#src
 
-	get outerHTML
+	def #writeHTML out, parentName
 		if HtmlContext and src
 			(HtmlContext.styles||=[]).push(self)
 
@@ -993,11 +1043,11 @@ export class HTMLStyleElement < HTMLElement
 			nodeName = 'link'
 			setAttribute('rel','stylesheet')
 			setAttribute('href',String(src))
-			let out = super
+			super(out,parentName)
 			nodeName = 'style'
-			return out
+			return
 
-		super
+		super(out,parentName)
 
 ### Event ###
 export class Event
