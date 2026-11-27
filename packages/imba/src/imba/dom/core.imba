@@ -409,12 +409,16 @@ export def getTagType name, klass
 	let iname = INTERFACES[klass] ? klass : ELEMENTS[svg ? 'svg:' + name.slice(4) : name]
 	return interfaceClass(iname or (svg ? 'SVGElement' : 'HTMLElement'))
 
+# The parent class of the customized built-in tags of each element interface
+# class, such as the parent class of `tag x-avatar < img` for HTMLImageElement.
+const BUILTIN_CLASSES = new WeakMap
+
 export def getSuperTagType name, klass, cmp
 	let typ = getTagType(name,klass)
 	let custom = typ == cmp or typ.prototype isa cmp or typ.prototype.#htmlNodeName
 
 	if !custom
-		let cls = typ.prototype.#ImbaElement
+		let cls = BUILTIN_CLASSES.get(typ)
 
 		if !cls
 			cls = class CustomBuiltInElement < typ
@@ -423,7 +427,7 @@ export def getSuperTagType name, klass, cmp
 					__slots = {}
 					__F = 0
 
-			typ.prototype.#ImbaElement = cls
+			BUILTIN_CLASSES.set(typ,cls)
 			let descriptors = Object.getOwnPropertyDescriptors(cmp.prototype)
 			Object.defineProperties(cls.prototype,descriptors)
 			cls.prototype.#htmlNodeName = name
