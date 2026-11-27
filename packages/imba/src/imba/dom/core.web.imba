@@ -550,11 +550,6 @@ extend class SVGElement
 extend class SVGSVGElement
 
 	set src value
-		if claim.depth and ##claimAt !== undefined and firstChild and #src === undefined
-			# adopted icon: the server wrote the same content
-			#src = value
-			##claimAt = null
-			return
 		if #src =? value
 			if value and value.adoptNode
 				value.adoptNode(self)

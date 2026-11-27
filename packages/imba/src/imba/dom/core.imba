@@ -11,6 +11,7 @@ import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {getDeepPropertyDescriptor} from '../utils'
+import {hashString} from './hash'
 
 const manifest = {}
 
@@ -702,6 +703,8 @@ export class Element < Node
 		sel += " id=\"{escapeAttributeValue(idattr)}\"" if idattr
 		sel += " class=\"{escapeAttributeValue(cls)}\"" if cls
 		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and global.imba.adoptable
+		# `imba.adopt` keeps this content when the browser sets a value with the same hash
+		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and global.imba.adoptable
 
 		for own key,value of self.attributes
 			continue if key == 'id' and idattr

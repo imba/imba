@@ -1,4 +1,5 @@
 # imba$stdlib=1
+import {hashString} from './hash'
 
 # State and helpers for `adopt`: the first browser render of an adopted
 # component takes the server nodes instead of making new nodes.
@@ -368,14 +369,14 @@ def devCheck
 		for attr in el.attributes
 			let name = attr.name
 			seen[name] = yes
-			continue if name == 'data-ssr'
+			continue if name == 'data-ssr' or name == 'data-ssr-h'
 			let before = attrs[name]
 			continue if name == 'class' and sameClasses(before,attr.value)
 			if before !== attr.value
 				claim.repaired++
 				claim.report.push(kind: (name == 'class' ? 'class' : 'attribute'), want: "{name}={attr.value}", got: before === undefined ? 'nothing' : "{name}={before}", path: pathOf(el))
 		for own name,value of attrs
-			continue if seen[name] or name == 'data-ssr'
+			continue if seen[name] or name == 'data-ssr' or name == 'data-ssr-h'
 			continue if name == 'class' and sameClasses(value,'')
 			claim.repaired++
 			claim.report.push(kind: 'attribute', want: 'nothing', got: "{name}={value}", path: pathOf(el))
@@ -539,7 +540,25 @@ def keepInput set
 			return
 		set.call(this,value)
 
-# Replaces the setters of KEEP, INPUTS and `setAttribute` while a claim runs.
+# Content that a claimed element gets from `innerHTML`. The server nodes stay
+# when the server wrote the hash of the same value in `data-ssr-h`.
+def keepHTML set
+	return do(value)
+		if this.##claimAt !== undefined
+			# the claim takes no nodes in this content
+			this.##claimAt = null
+			let str = value === null ? '' : String(value)
+			let hash = this.getAttribute('data-ssr-h')
+			if hash !== null
+				this.removeAttribute('data-ssr-h')
+				return if hash == hashString(str)
+			elif str == '' and !this.firstChild
+				return
+			claimNote('html',this,"innerHTML={JSON.stringify(str.slice(0,24))}",this.firstChild)
+		set.call(this,value)
+
+# Replaces the setters of KEEP, INPUTS, `setAttribute` and `innerHTML` while a
+# claim runs.
 def claimPatch
 	return if patches or !global.Element
 	patches = []
@@ -556,6 +575,10 @@ def claimPatch
 	proto.setAttribute = do(name,value)
 		return if this.##claimAt !== undefined and this.getAttribute(name) === String(value)
 		setAttribute.call(this,name,value)
+	let html = Object.getOwnPropertyDescriptor(proto,'innerHTML')
+	if html and html.set
+		patches.push([proto,'innerHTML',html])
+		Object.defineProperty(proto,'innerHTML',Object.assign({},html,{set: keepHTML(html.set)}))
 	return
 
 def claimUnpatch
