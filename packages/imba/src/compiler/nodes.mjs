@@ -16186,8 +16186,13 @@ class TagLike extends Node {
 
   isSVG() {
     return this._isSVG == null
-      ? (this._isSVG = this._parent ? this._parent.isSVG() : false)
+      ? (this._isSVG = this._parent ? this._parent.childrenAreSVG() : false)
       : this._isSVG;
+  }
+
+  // Gives yes if the compiler creates the child tags as SVG elements.
+  childrenAreSVG() {
+    return this.isSVG();
   }
 
   parentTag() {
@@ -17591,8 +17596,22 @@ class Tag extends TagLike {
     return this._isSVG == null
       ? (this._isSVG =
           (this.type() instanceof TagTypeIdentifier && this.type().isSVG()) ||
-          (this._parent && this._parent.isSVG() && !this.isDynamicType()))
+          (this._parent &&
+            this._parent.childrenAreSVG() &&
+            !this.isDynamicType()))
       : this._isSVG;
+  }
+
+  // The children of foreignObject are HTML elements, as in the HTML parser. A
+  // child whose own name is an SVG name, such as svg, stays an SVG element.
+  childrenAreSVG() {
+    return (
+      this.isSVG() &&
+      !(
+        this.type() instanceof TagTypeIdentifier &&
+        this.type().name() == "foreignObject"
+      )
+    );
   }
 
   isAsset() {
