@@ -1,0 +1,1 @@
+The content of a `<teleport>` now goes into its target when the target is added to the document after the teleport mounts. The next render of the parent inserts the content. Before, the content never appeared in this case, because the render inserted it into an undefined element.

@@ -51,3 +51,17 @@ test "click" do
 	hasNested = yes
 	app.render!
 	await click('.app',['app','parent'])
+
+tag LateTarget
+	def render
+		<self>
+			<teleport to='#late-target'> <b.late-content> "late"
+
+test "content goes into a target that is added after the mount" do
+	let app = imba.mount(<LateTarget>)
+	assert !document.querySelector('.late-content')
+	let target = document.createElement('div')
+	target.id = 'late-target'
+	document.body.appendChild(target)
+	app.render!
+	eq document.querySelector('.late-content')..parentNode, target
