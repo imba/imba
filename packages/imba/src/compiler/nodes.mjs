@@ -17300,9 +17300,10 @@ class Tag extends TagLike {
         err = "Named tags are only allowed inside render method";
       }
 
+      // The tag gets no getter for this reference, so the compiled code
+      // would read an element without its classes and content.
       if (err) {
-        // FIXME should actually classify as error
-        this.warn(err, { loc: this._options.reference });
+        this.error(err, { loc: this._options.reference });
       }
     }
 
