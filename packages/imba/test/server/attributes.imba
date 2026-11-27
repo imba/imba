@@ -20,4 +20,9 @@ check "a style attribute and inline styles make one style attribute" do
 	assert.ok html.indexOf('style="color: red; --') >= 0, html
 	assert.ok html.indexOf(': 10px"') >= 0, html
 
+check "classList.remove removes the class name" do
+	let el = <div.a.b.c>
+	el.classList.remove('b')
+	assert.equal String(el), '<div class="a c"></div>'
+
 process.exit(1) if failed

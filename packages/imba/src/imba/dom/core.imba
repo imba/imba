@@ -251,7 +251,7 @@ class DOMTokenList
 		# self.classes.push(flag) unless self.classes.indexOf(flag) >= 0
 		let idx = self.classes.indexOf(flag)
 		if idx >= 0
-			self.classes[idx] = ''
+			self.classes.splice(idx,1)
 		self
 
 	def toggle flag
