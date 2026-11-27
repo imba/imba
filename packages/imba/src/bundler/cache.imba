@@ -2,7 +2,7 @@
 import np from 'path'
 import nfs from 'fs'
 import {createHash} from 'crypto'
-import {idGenerator} from './utils'
+import {idGenerator,slash} from './utils'
 
 const hashedKeyCache = {
 
@@ -16,22 +16,20 @@ import log from '../utils/logger'
 # Makes the temporary file names of one process unique.
 let tmpcount = 0
 
+# The number of source ids. Each id has at most 8 letters (see idGenerator).
+const SOURCE_ID_COUNT = 25 ** 8
+
 export default class Cache
 	def constructor options
 		#key = Symbol!
 		o = options
 		dir = o.cachedir # or np.resolve(program.cwd,'.cache') # file.absdir # np.dirname()
 		nodefs = o.volume or nfs
-		# aliases live in a shared (user-level) dir so their ids stay unique
-		# across separately-built projects; fall back to the cache dir if unset.
-		let aliasroot = o.aliasdir or dir
-		aliaspath = aliasroot and np.resolve(aliasroot,'.imba-aliases')
-		aliasmap = []
-		aliasindex = new Map
-		aliascache = {}
+		packages = new Map
+		sourceIds = new Map
+		sourceKeys = new Map
 
 		data = {
-			aliases: {}
 			cache: {}
 		}
 
@@ -49,12 +47,6 @@ export default class Cache
 		for entry in entries
 			cache[entry] = {exists: 1}
 
-		unless nodefs.existsSync(aliaspath)
-			let aliasdir = np.dirname(aliaspath)
-			nodefs.mkdirSync(aliasdir,{recursive: yes}) unless nodefs.existsSync(aliasdir)
-			nodefs.appendFileSync(aliaspath,"")
-
-		refreshAliasMap!
 		log.ts "cache loaded"
 		self
 
@@ -72,16 +64,6 @@ export default class Cache
 
 	get cache
 		data.cache ||= {}
-
-	get aliases
-		data.aliases ||= {}
-
-	def alias src
-		unless aliases[src]
-			let nr = Object.keys(aliases).length
-			aliases[src] = idFaucet(nr) + "0"
-
-		return aliases[src]
 
 	def normalizeKey key
 		if hashedKeyCache[key]
@@ -107,34 +89,40 @@ export default class Cache
 		else
 			0
 
-	def refreshAliasMap
-		# one path per line - the index is its line number (and the id we hand
-		# out). Build a key->index Map so lookups are O(1) instead of indexOf.
-		aliasmap = nodefs.readFileSync(aliaspath,'utf8').split(/\r?\n/).filter(do $1)
-		aliasindex = new Map
-		for key,i in aliasmap
-			aliasindex.set(key,i) unless aliasindex.has(key)
+	# Returns the folder, name and version of the package of the folder `dir`:
+	# the nearest package.json at or above `dir` that has a name. A package.json
+	# without a name, for example one that only sets `sideEffects`, does not
+	# start a package. Returns null when no package.json above `dir` has a name.
+	def packageOf dir
+		return packages.get(dir) if packages.has(dir)
+		let pkg = null
+		let file = np.join(dir,'package.json')
+		if nodefs.existsSync(file)
+			let body = JSON.parse(nodefs.readFileSync(file,'utf8'))
+			pkg = {dir: dir, name: body.name, version: body.version or ''} if body.name
+		let up = np.dirname(dir)
+		if !pkg and up != dir
+			pkg = packageOf(up)
+		packages.set(dir,pkg)
+		return pkg
 
-	def getPathAlias path
-		getKeyAlias(path)
-
-	def getKeyAlias key
-		if aliascache[key]
-			return aliascache[key]
-
-		let index = aliasindex.get(key)
-
-		# new path - give it the next index and append to the shared alias
-		# file. We keep the in-memory map in sync instead of re-reading the
-		# whole file on every new key (which made this O(n) per key).
-		if index == undefined
-			index = aliasmap.length
-			aliasmap.push(key)
-			aliasindex.set(key,index)
-			if persistToDisk
-				nodefs.appendFileSync(aliaspath,key + '\n','utf8')
-
-		return aliascache[key] = idFaucet(index)
+	# Returns the id of the source file at `path`. The compiler makes the CSS
+	# class names of the file from it. The id comes from the name and version of
+	# the package and the path of the file in the package. So each build of the
+	# same source gives the same ids, in each process and in each folder, and the
+	# files of other packages get other ids.
+	def getSourceId path
+		return sourceIds.get(path) if sourceIds.has(path)
+		let pkg = packageOf(np.dirname(path))
+		let key = pkg ? "{pkg.name}@{pkg.version}/{slash(np.relative(pkg.dir,path))}" : slash(path)
+		let hash = createHash('sha1').update(key).digest('hex')
+		let id = idFaucet(parseInt(hash.slice(0,12),16) % SOURCE_ID_COUNT)
+		let other = sourceKeys.get(id)
+		if other and other != key
+			throw new Error("The source files {other} and {key} get the same id '{id}'. Rename one of them.")
+		sourceKeys.set(id,key)
+		sourceIds.set(path,id)
+		return id
 
 	def getKeyValue key
 		let path = fullKeyPath(key)

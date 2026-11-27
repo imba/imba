@@ -1,7 +1,6 @@
 import nfs from 'fs'
 import np from 'path'
 import {createHash as cryptoCreateHash} from 'crypto'
-import os from 'os'
 
 import {resolve as parseConfig,merge as mergeConfig} from './config'
 import * as smc from 'sourcemap-codec'
@@ -91,16 +90,6 @@ export def getCacheDir options
 	unless dir
 		let nm = options..nodeModulesPath or np.resolve(cwd,'node_modules')
 		dir = nfs.existsSync(nm) ? np.resolve(nm,'.cache','imba') : np.resolve(cwd,'.imba-cache')
-	unless nfs.existsSync(dir)
-		nfs.mkdirSync(dir,{recursive: true})
-	return dir
-
-export def getAliasDir
-	# The path-alias map is global on purpose: its ids seed CSS class/scope
-	# names and field-registry keys, so separately-built projects that get
-	# mixed together must not collide. Unlike the per-project compiled-output
-	# cache it lives in a shared, user-level dir. IMBA_ALIASDIR overrides.
-	let dir = process.env.IMBA_ALIASDIR or np.resolve(os.homedir!,'.imba')
 	unless nfs.existsSync(dir)
 		nfs.mkdirSync(dir,{recursive: true})
 	return dir

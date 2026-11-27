@@ -311,8 +311,10 @@ export class TSFile < FileNode
 export class ImbaFile < FileNode
 
 	def compile o,context = program
-		# hmr / production true or false
-		let key = "{o.platform}-{o.hmr}-{o.mode}"
+		# The source id is in the key, so that a new name or version of the
+		# package compiles the file again with its new id.
+		let sourceId = program.cache.getSourceId(abs)
+		let key = "{o.platform}-{o.hmr}-{o.mode}-{sourceId}"
 		memo(key) do
 			o = Object.assign({
 				platform: o.platform,
@@ -323,7 +325,7 @@ export class ImbaFile < FileNode
 				hmr: o.hmr
 				bundle: true
 				sourcePath: rel
-				sourceId: program.cache.getPathAlias(abs)
+				sourceId: sourceId
 				cwd: fs.cwd
 				sourcemap: 'inline'
 				config: program.config
