@@ -1281,6 +1281,9 @@ export class Node
 			return prev ? prev.#replaceWith(item,this) : item.#insertInto(this,null)
 		return
 
+# A node that is in no parent gives a parentNode of null, as in the browser.
+Node.prototype.parentNode = null
+
 export class Text < Node
 
 	def constructor value = ''

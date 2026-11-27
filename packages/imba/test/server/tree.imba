@@ -71,6 +71,13 @@ check "contains is yes for the node and its descendants" do
 	assert.ok !el.contains(null)
 	assert.equal u.getRootNode!, el
 
+check "a node that is in no parent gives a parentNode of null" do
+	assert.strictEqual three!.parentNode, null
+	assert.strictEqual document.createTextNode('x').parentNode, null
+	assert.strictEqual document.createComment('c').parentNode, null
+	assert.strictEqual document.createDocumentFragment!.parentNode, null
+	assert.strictEqual (<svg>).parentNode, null
+
 check "a node whose root is not a document is not connected" do
 	let el = three!
 	let frag = document.createDocumentFragment!
