@@ -13721,6 +13721,11 @@ class If extends ControlFlow {
         alt = this._alt = null;
         if (this._test instanceof EnvFlag) {
           this._preunwrap = true;
+          // The unwrapped body lands in the enclosing block, so the numbered
+          // names of its scope come from the counters of the enclosing scope.
+          if (scop && scop._parent) {
+            scop._counters = scop._parent._counters;
+          }
         }
       } else if (this._pretest === false) {
         this.loc(); // cache location before removing body

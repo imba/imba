@@ -454,3 +454,10 @@ describe 'block-scoped declarations in unwrapped env blocks' do
 		assert js.indexOf('{') < js.indexOf('let a = 1')
 		let plain = compile 'export def f\n\tif $web$\n\t\tlet b = 1\n\t\tb\n'
 		eq plain.indexOf('if (true)'), -1
+
+	test 'class extensions in and next to a body get their own symbols' do
+		# each `extend class` declares a symbol in the block that holds it
+		let code = 'if $web$\n\tif $web$\n\t\textend class Range\n\t\t\tdef x\n\t\t\t\t1\n\textend class Text\n\t\tdef y\n\t\t\t2\n\nextend class Element\n\tdef z\n\t\t3\n'
+		let decls = compile(code).split('\n').filter(do $1.includes('= Symbol()')).map(do $1.trim!)
+		eq decls.length, 3
+		eq (new Set(decls)).size, 3
