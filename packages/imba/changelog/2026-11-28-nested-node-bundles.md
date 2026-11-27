@@ -1,0 +1,3 @@
+A node bundle that another bundle imports, such as `import render from './render.imba?nodeweb'`, now runs as its own program when it bundles CommonJS code that requires a node builtin. Each node ES module output gets a `require` function, not only the output of the main entry. Before, such a bundle stopped at load with `Dynamic require of "tty" is not supported`.
+
+A file that two bundles of one build write, for example an image that browser code and server code import, now stays in the public folder. Before, the output of the bundle that the build merged last decided the folder, so a server bundle could move the file out of the public folder, and the browser got 404 for its url.

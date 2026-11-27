@@ -403,9 +403,10 @@ export default class Bundle < Component
 		defines["globalThis.IMBA_ENV_PROD"] ||= String(production?)
 		defines["globalThis.IMBA_ENV_DEBUG"] ||= String(!production? and run?)
 
-		if nodeish? and main? and esm?
-			# backwards compatibility with other things?
-			# only if there is no other require already imported this is a bit risky
+		if nodeish? and esm?
+			# Bundled CommonJS code calls `require`, and ES modules have none. So each
+			# node ES module output gets one, also the output of a nested bundle such
+			# as a `?nodeweb` render bundle.
 			esoptions.banner.js += '\nimport { createRequire as $require$ } from "module"; let require = $require$(import.meta.url);'
 
 		if program.dotvars
@@ -1445,7 +1446,12 @@ export default class Bundle < Component
 			newouts[output.path] = output
 
 		for outs of addOutputs
-			Object.assign(newouts,outs)
+			for own path,output of outs
+				# Two bundles can write the same file, for example an image that browser
+				# code and server code import. The browser loads it by its url, so the
+				# public output of the file stays.
+				continue if newouts[path]..public and !output.public
+				newouts[path] = output
 
 		# TODO Move the public path re-resolution happen here
 
