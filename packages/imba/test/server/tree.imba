@@ -71,6 +71,15 @@ check "contains is yes for the node and its descendants" do
 	assert.ok !el.contains(null)
 	assert.equal u.getRootNode!, el
 
+check "a node whose root is not a document is not connected" do
+	let el = three!
+	let frag = document.createDocumentFragment!
+	frag.appendChild(el)
+	assert.strictEqual el.isConnected, no
+	assert.strictEqual el.lastChild.firstChild.firstChild.isConnected, no
+	assert.strictEqual frag.isConnected, no
+	assert.strictEqual document.createTextNode('x').isConnected, no
+
 check "children and childElementCount give the child elements only" do
 	let el = three!
 	assert.deepEqual el.children, [el.childNodes[0],el.childNodes[2]]

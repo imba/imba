@@ -1082,6 +1082,10 @@ export class Node
 			node = node.parentNode
 		return node
 
+	# Gives yes if the root of the node is a document, as in the browser.
+	get isConnected
+		self.getRootNode!.nodeType == 9
+
 	def remove
 		self.parentNode..removeChild(self)
 		return
