@@ -16327,6 +16327,11 @@ class TagLike extends Node {
     return "" + this.parentCache() + "[" + this.gsym("#getRenderContext") + "]";
   }
 
+  // The child context of a keyed-list item, without making it current.
+  itemContextFn() {
+    return "" + this.parentCache() + "[" + this.gsym("#getContext") + "]";
+  }
+
   dynamicContextFn() {
     return (
       "" + this.parentCache() + "[" + this.gsym("#getDynamicContext") + "]"
@@ -18310,7 +18315,7 @@ class Tag extends TagLike {
               "(" +
               this.kvar() +
               "=" +
-              this.renderContextFn() +
+              this.itemContextFn() +
               "(" +
               this.osym() +
               ")).get(" +
