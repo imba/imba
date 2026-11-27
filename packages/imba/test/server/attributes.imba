@@ -20,6 +20,14 @@ check "a style attribute and inline styles make one style attribute" do
 	assert.ok html.indexOf('style="color: red; --') >= 0, html
 	assert.ok html.indexOf(': 10px"') >= 0, html
 
+check "a style property with a JavaScript name renders with its CSS name" do
+	let el = <div>
+	el.style.backgroundImage = 'url(a.png)'
+	el.style.webkitLineClamp = '2'
+	el.style.cssFloat = 'left'
+	el.style.setProperty('--size','4px')
+	assert.equal String(el), '<div style="background-image: url(a.png);-webkit-line-clamp: 2;float: left;--size: 4px"></div>'
+
 check "classList.remove removes the class name" do
 	let el = <div.a.b.c>
 	el.classList.remove('b')

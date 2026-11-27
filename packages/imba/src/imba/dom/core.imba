@@ -268,6 +268,16 @@ class DOMTokenList
 		# beware of perf
 		self.classes.join(" ").trim()
 
+# Gives the CSS name of the style property `name`, as the browser does:
+# `backgroundImage` is `background-image`, `webkitLineClamp` is
+# `-webkit-line-clamp`. A custom property (`--size`) keeps its name.
+def cssPropertyName name
+	return name if name[0] == '-'
+	return 'float' if name == 'cssFloat'
+	let dashed = name.replace(/[A-Z]/g) do(m) '-' + m.toLowerCase!
+	dashed = '-' + dashed if (/^(webkit|moz|ms)-/).test(dashed)
+	return dashed
+
 export class StyleDeclaration
 
 	def constructor
@@ -283,7 +293,7 @@ export class StyleDeclaration
 		let items = []
 		for own k,v of self
 			unless v isa Function
-				items.push("{k}: {v}")
+				items.push("{cssPropertyName(k)}: {v}")
 		return items.join(';')
 
 class DataSet
