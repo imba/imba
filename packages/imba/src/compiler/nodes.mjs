@@ -18001,10 +18001,12 @@ class Tag extends TagLike {
       this._className = q + names.join(" ") + q;
     }
 
+    // A dynamic tag gets its static classes from `flags.reconcile` (below),
+    // also when its value is an element that the tag does not make.
     var params = [
       typ,
       fragment && !this.option("detached") ? fragment.tvar() : "null",
-      this._className || "null",
+      (!isDynamicType && this._className) || "null",
       "null",
     ];
 
