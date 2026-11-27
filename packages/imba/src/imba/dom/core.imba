@@ -471,18 +471,37 @@ def interfaceClass name
 	INTERFACE_CLASSES[name] = cls
 	return cls
 
+# Returns the name of the DOM interface of the native tag `name`, such as
+# HTMLImageElement for `img`, or null if `name` is not a native tag. `klass` is
+# the name of the interface, if known.
+def nativeInterface name, klass
+	return klass if INTERFACES[klass]
+	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
+	ELEMENTS[svg ? 'svg:' + name.slice(4) : name] or null
+
 # Returns the class of the tag `name`. `klass` is the name of its DOM interface, if known.
 export def getTagType name, klass
 	return TYPES[name].klass if TYPES[name]
 	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
-	let iname = INTERFACES[klass] ? klass : ELEMENTS[svg ? 'svg:' + name.slice(4) : name]
-	return interfaceClass(iname or (svg ? 'SVGElement' : 'HTMLElement'))
+	return interfaceClass(nativeInterface(name,klass) or (svg ? 'SVGElement' : 'HTMLElement'))
+
+# Returns the parent class of a tag whose parent tag `name` is not defined. Its
+# elements throw an error when code makes them, before the code of the tag
+# runs. So node can load code that defines such a tag, if no render makes its
+# elements.
+def undefinedTagClass name, cmp
+	let cls = class UndefinedTagElement < cmp
+		def setup$
+			let tag = constructor.nodeName
+			throw new Error("The tag <{tag}> extends <{name}>, which was not defined before the tags that extend it. Load the code that defines <{name}> first.")
+	return cls
 
 # The parent class of the customized built-in tags of each element interface
 # class, such as the parent class of `tag x-avatar < img` for HTMLImageElement.
 const BUILTIN_CLASSES = new WeakMap
 
 export def getSuperTagType name, klass, cmp
+	return undefinedTagClass(name,cmp) unless TYPES[name] or nativeInterface(name,klass)
 	let typ = getTagType(name,klass)
 	let custom = typ == cmp or typ.prototype isa cmp or typ.prototype.#htmlNodeName
 

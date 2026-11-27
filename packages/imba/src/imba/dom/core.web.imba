@@ -758,7 +758,7 @@ const BUILTIN_CLASSES = new WeakMap
 export def getSuperTagType name, klass, cmp
 	let typ = getTagType(name,klass)
 	if !typ
-		console.warn "could not inherit from undefined tag type {name}"
+		throw new Error("A tag extends <{name}>, which is not defined. Load the code that defines <{name}> before the tags that extend it.")
 
 	let custom = typ == cmp or (typ.prototype instanceof cmp) or typ.prototype.#htmlNodeName
 
