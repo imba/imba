@@ -99,7 +99,12 @@ const STATE = Symbol('state')
 def classText el
 	el[CLASS_TEXT] or ''
 
+# Sets the text of the class attribute of the element `el`. A new class
+# attribute comes after the attributes that the element has, as in the
+# browser: `#classAt` keeps the number of attributes before it.
 def setClassText el, text
+	if el[CLASS_TEXT] == null and el.attributes !== NO_ATTRIBUTES
+		el.#classAt = Object.keys(el.attributes).length
 	el[CLASS_TEXT] = text
 
 # Gives the text of the style attribute of the element `el`: the text that
@@ -140,12 +145,15 @@ def storeAttribute el, name, value
 # Removes the attribute `name` of the element `el`.
 def deleteAttribute el, name
 	if name == 'class'
-		setClassText(el,'')
+		el[CLASS_TEXT] = null
 		return
 	el.##style.#clear! if name == 'style' and el.##style
-	return unless HAS_OWN.call(el.attributes,name)
-	let old = el.attributes[name]
-	delete el.attributes[name]
+	let attrs = el.attributes
+	return unless HAS_OWN.call(attrs,name)
+	let old = attrs[name]
+	# If the attribute is before the class attribute, the class attribute is now one place earlier.
+	el.#classAt -= 1 if el.#classAt and Object.keys(attrs).indexOf(name) < el.#classAt
+	delete attrs[name]
 	el.#attributeChanged(name,old) if changesSelection(name)
 	return
 
@@ -159,6 +167,27 @@ def readAttribute el, name
 		let text = styleText(el)
 		return (text or HAS_OWN.call(attrs,'style')) ? text : null
 	HAS_OWN.call(attrs,name) ? attrs[name] : null
+
+# Gives the names of the attributes of the element `el`, in the order in which
+# code added them. A style attribute that only `style` declarations give comes last.
+def attributeNames el
+	let names = el.attributes === NO_ATTRIBUTES ? [] : Object.keys(el.attributes)
+	names.splice(el.#classAt or 0,0,'class') if classText(el)
+	names.push('style') if styleText(el) and names.indexOf('style') == -1
+	names
+
+# Adds the attribute `name` of the element `el` with an empty value if it is
+# absent, and removes it if it is present. A `force` of yes only adds it, and
+# a `force` of no only removes it. Gives yes if the element then has the attribute.
+def toggleStoredAttribute el, name, force
+	let given = force !== undefined
+	if readAttribute(el,name) == null
+		return no if given and !force
+		storeAttribute(el,name,'')
+		return yes
+	return yes if given and force
+	deleteAttribute(el,name)
+	return no
 
 const ASCII_WHITESPACE = /[\t\n\f\r ]/
 const ASCII_WHITESPACES = /[\t\n\f\r ]+/
@@ -1622,6 +1651,19 @@ export class Element < Node
 		deleteAttribute(self,asciiLowercase(String(name)))
 		return
 
+	# Adds the attribute `name` with an empty value if it is absent, and removes
+	# it if it is present. `force` yes only adds it, and `force` no only removes it.
+	# Gives yes if the element then has the attribute.
+	def toggleAttribute name, force
+		toggleStoredAttribute(self,checkedAttributeName(name,yes),force)
+
+	# Gives the names of the attributes in the order in which code added them.
+	def getAttributeNames
+		attributeNames(self)
+
+	def hasAttributes
+		attributeNames(self).length > 0
+
 	# noop
 	def addEventListener
 		self
@@ -2375,6 +2417,9 @@ export class SVGElement < Element
 	def removeAttribute name
 		deleteAttribute(self,String(name))
 		return
+
+	def toggleAttribute name, force
+		toggleStoredAttribute(self,checkedAttributeName(name,no),force)
 
 	def set$ key,value
 		let cache = descriptorCache[#elementName] ||= {}
