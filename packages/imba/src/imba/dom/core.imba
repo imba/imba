@@ -306,6 +306,12 @@ export class Document
 	def constructor
 		self
 
+	get nodeType
+		9
+
+	get nodeName
+		'#document'
+
 	get flags
 		# should be the html root
 		#flags ||= new Flags({classList: new DOMTokenList(self)})
@@ -473,6 +479,64 @@ export class HTMLWriter
 # that renderStream renders now: it does not wait.
 export const serverSlice = {active: no, deadline: 0, deferred: null, current: null}
 
+# The node type constants of the DOM standard.
+const NODE_TYPES = {
+	ELEMENT_NODE: 1
+	ATTRIBUTE_NODE: 2
+	TEXT_NODE: 3
+	CDATA_SECTION_NODE: 4
+	ENTITY_REFERENCE_NODE: 5
+	ENTITY_NODE: 6
+	PROCESSING_INSTRUCTION_NODE: 7
+	COMMENT_NODE: 8
+	DOCUMENT_NODE: 9
+	DOCUMENT_TYPE_NODE: 10
+	DOCUMENT_FRAGMENT_NODE: 11
+	NOTATION_NODE: 12
+}
+
+# The child nodes of a text or comment node.
+const NO_NODES = Object.freeze([])
+
+# Gives the node that append, prepend, before, after, replaceWith and
+# replaceChildren insert, as in the DOM standard: a string becomes a text
+# node, and two or more nodes go into a fragment. No nodes give null.
+def nodeFrom items
+	return null unless items.length
+	if items.length == 1
+		return items[0] isa Node ? items[0] : new Text(String(items[0]))
+	let frag = new DocumentFragment
+	for item in items
+		frag.appendChild(item isa Node ? item : new Text(String(item)))
+	return frag
+
+# Gives the first sibling after `node` that is not in `nodes`.
+def viableNextSibling node, nodes
+	let next = node.nextSibling
+	while next and nodes.indexOf(next) >= 0
+		next = next.nextSibling
+	return next
+
+# Removes the children of the fragment `frag` and returns them in order.
+def takeChildren frag
+	let nodes = frag.childNodes.slice(0)
+	frag.childNodes.length = 0
+	for node in nodes
+		node.parentNode = null
+	return nodes
+
+# Gives the text of the descendants of `el`, as `textContent` in the browser.
+def descendantText el
+	let text = ''
+	for node in el.childNodes
+		if node isa Text
+			text += String(node.textContent ?? '')
+		elif node isa Element
+			text += descendantText(node)
+		elif node != null and typeof node != 'object'
+			text += String(node)
+	return text
+
 export class Node
 
 	def toString
@@ -492,6 +556,93 @@ export class Node
 
 	get ownerDocument
 		##document ||= get_document!
+
+	get parentElement
+		let up = self.parentNode
+		up isa Element and !(up isa DocumentFragment) ? up : null
+
+	get firstChild
+		self.childNodes[0] ?? null
+
+	get lastChild
+		let nodes = self.childNodes
+		nodes[nodes.length - 1] ?? null
+
+	get previousSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		i > 0 ? nodes[i - 1] : null
+
+	get nextSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		i >= 0 and i + 1 < nodes.length ? nodes[i + 1] : null
+
+	get previousElementSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		while i > 0
+			let node = nodes[--i]
+			return node if node isa Element
+		return null
+
+	get nextElementSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		return null if i < 0
+		while ++i < nodes.length
+			return nodes[i] if nodes[i] isa Element
+		return null
+
+	def hasChildNodes
+		self.childNodes.length > 0
+
+	# Returns yes if `other` is this node or a descendant of this node.
+	def contains other
+		let node = other
+		while node
+			return yes if node === self
+			node = node.parentNode
+		return no
+
+	def getRootNode
+		let node = self
+		while node.parentNode
+			node = node.parentNode
+		return node
+
+	def remove
+		self.parentNode..removeChild(self)
+		return
+
+	def before ...nodes
+		let parent = self.parentNode
+		return unless parent
+		let prev = self.previousSibling
+		while prev and nodes.indexOf(prev) >= 0
+			prev = prev.previousSibling
+		let node = nodeFrom(nodes)
+		parent.insertBefore(node,prev ? prev.nextSibling : parent.firstChild) if node
+		return
+
+	def after ...nodes
+		let parent = self.parentNode
+		return unless parent
+		let next = viableNextSibling(self,nodes)
+		let node = nodeFrom(nodes)
+		parent.insertBefore(node,next) if node
+		return
+
+	def replaceWith ...nodes
+		let parent = self.parentNode
+		return unless parent
+		let next = viableNextSibling(self,nodes)
+		let node = nodeFrom(nodes)
+		if self.parentNode === parent
+			node ? parent.replaceChild(node,self) : parent.removeChild(self)
+		elif node
+			parent.insertBefore(node,next)
+		return
 
 	get #parent
 		##parent or this.parentNode or ##up
@@ -633,6 +784,30 @@ export class Text < Node
 		self.textContent = str ?? ''
 		self
 
+	get nodeType
+		3
+
+	get nodeName
+		'#text'
+
+	get childNodes
+		NO_NODES
+
+	get data
+		String(self.textContent)
+
+	set data value
+		self.textContent = value == null ? '' : String(value)
+
+	get nodeValue
+		self.data
+
+	set nodeValue value
+		self.data = value
+
+	get length
+		self.data.length
+
 	get outerHTML
 		self.textContent
 
@@ -648,6 +823,33 @@ export class Comment < Node
 	def constructor value
 		super()
 		self.value = value
+
+	get nodeType
+		8
+
+	get nodeName
+		'#comment'
+
+	get childNodes
+		NO_NODES
+
+	get data
+		String(self.value ?? '')
+
+	set data value
+		self.value = value == null ? '' : String(value)
+
+	get nodeValue
+		self.data
+
+	set nodeValue value
+		self.data = value
+
+	get textContent
+		self.data
+
+	set textContent value
+		self.data = value
 
 	get outerHTML
 		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
@@ -784,6 +986,9 @@ export class Element < Node
 		console.warn 'Element#emit not supported on node'
 		return
 
+	get nodeType
+		1
+
 	# The class names are one string (#cls) until code reads classList.
 	# Then the DOMTokenList holds them.
 	get classList
@@ -814,8 +1019,12 @@ export class Element < Node
 	get asset
 		#asset
 
-	# Like the DOM, inserting a node that already has a parent moves it.
+	# As in the DOM, a node that has a parent moves, and a fragment inserts its children.
 	def appendChild child
+		if child isa DocumentFragment
+			for node in takeChildren(child)
+				self.appendChild(node)
+			return child
 		child.parentNode.removeChild(child) if child.parentNode
 		self.childNodes.push(child)
 		child.parentNode = self
@@ -830,6 +1039,10 @@ export class Element < Node
 
 	def replaceChild newChild, oldChild
 		return oldChild if newChild == oldChild
+		if newChild isa DocumentFragment
+			for node in takeChildren(newChild)
+				self.insertBefore(node,oldChild)
+			return self.removeChild(oldChild)
 		newChild.parentNode.removeChild(newChild) if newChild.parentNode
 		let idx = childNodes.indexOf(oldChild)
 		if idx >= 0
@@ -839,7 +1052,12 @@ export class Element < Node
 		return oldChild
 
 	def insertBefore node, before
+		before = before.nextSibling if before === node
 		return appendChild(node) unless before
+		if node isa DocumentFragment
+			for item in takeChildren(node)
+				self.insertBefore(item,before)
+			return node
 		node.parentNode.removeChild(node) if node.parentNode
 		let idx = self.childNodes.indexOf(before)
 		if idx >= 0
@@ -890,14 +1108,61 @@ export class Element < Node
 	def resolve
 		self
 
+	# The server keeps the HTML as text, so the tree members do not see its nodes.
 	set innerHTML value
+		#clearChildren!
 		#innerHTML = value
 
 	get innerHTML
-		return #innerHTML if #innerHTML
 		let out = new HTMLWriter
 		self.#writeInner(out)
 		out.html
+
+	# Removes the children and the HTML that innerHTML set.
+	def #clearChildren
+		let nodes = self.childNodes
+		for node in nodes
+			node.parentNode = null if node and typeof node == 'object'
+		nodes.length = 0
+		#innerHTML = null if #innerHTML
+
+	# The text of the descendants. The text of the HTML that innerHTML set is not in it.
+	get textContent
+		descendantText(self)
+
+	# Replaces the children with one text node, as in the browser.
+	set textContent value
+		#clearChildren!
+		let text = value == null ? '' : String(value)
+		self.appendChild(new Text(text)) if text
+
+	get children
+		let items = []
+		for node in self.childNodes
+			items.push(node) if node isa Element
+		return items
+
+	get childElementCount
+		let count = 0
+		for node in self.childNodes
+			count++ if node isa Element
+		return count
+
+	def append ...nodes
+		let node = nodeFrom(nodes)
+		self.appendChild(node) if node
+		return
+
+	def prepend ...nodes
+		let node = nodeFrom(nodes)
+		self.insertBefore(node,self.firstChild) if node
+		return
+
+	def replaceChildren ...nodes
+		let node = nodeFrom(nodes)
+		#clearChildren!
+		self.appendChild(node) if node
+		return
 
 	get outerHTML
 		let out = new HTMLWriter
@@ -915,16 +1180,10 @@ export class Element < Node
 			renderDeferred(self)
 		self.#writeElement(out)
 
-	# Appends the HTML of the children to `out.html`.
+	# Appends the HTML of the children to `out.html`. The HTML that innerHTML
+	# set comes first, then the nodes that were added after it.
 	def #writeInner out
-		if #innerHTML
-			out.html += #innerHTML
-			return
-
-		if self.textContent != undefined
-			out.html += escapeTextContent(self.textContent,self.nodeName)
-			return
-
+		out.html += #innerHTML if #innerHTML
 		writeChildren(self,out,0)
 
 	# Appends the HTML of the element and its children to `out.html`.
@@ -992,12 +1251,6 @@ export class Element < Node
 			return
 		out.html += '</' + typ + '>'
 		return
-
-	get firstChild
-		self.childNodes[0]
-
-	get lastChild
-		self.childNodes[self.childNodes.length - 1]
 
 	get firstElementChild
 		let l = self.childNodes.length
@@ -1151,7 +1404,10 @@ const ATTRIBUTE_PREFIXES = {
 
 export class DocumentFragment < Element
 	def constructor
-		super(null)
+		super('#document-fragment')
+
+	get nodeType
+		11
 
 	def #writeHTML out, parentName
 		self.#writeInner(out)
@@ -1159,6 +1415,19 @@ export class DocumentFragment < Element
 export class ShadowRoot < DocumentFragment
 
 export class HTMLElement < Element
+
+	# An element that is not rendered gives the text of its descendants, as
+	# in the browser. The server has no layout, so this is always the case.
+	get innerText
+		self.textContent
+
+	# Sets the text, with a `br` element for each line break, as in the browser.
+	set innerText value
+		#clearChildren!
+		let parts = (value == null ? '' : String(value)).split(/\r\n|\r|\n/)
+		for part,i in parts
+			self.appendChild(doc.createElement('br')) if i > 0
+			self.appendChild(new Text(part)) if part
 
 export class HTMLAnchorElement < HTMLElement
 
@@ -1636,6 +1905,10 @@ const DOM_GLOBALS = {
 	DOMPoint: DOMPoint
 	DOMRect: DOMRect
 }
+
+for own name,value of NODE_TYPES
+	Object.defineProperty(Node,name,value: value, enumerable: yes)
+	Object.defineProperty(Node.prototype,name,value: value, enumerable: yes)
 
 # The class of each element interface in the schema, for example HTMLAnchorElement.
 for own name of INTERFACES
