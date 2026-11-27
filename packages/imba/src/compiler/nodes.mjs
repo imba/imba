@@ -17488,6 +17488,18 @@ class Tag extends TagLike {
     return this.option("detached");
   }
 
+  // The node that this detached tag is placed under. A tag in the expression
+  // of a dynamic tag `<(expr)>` is placed where that dynamic tag is placed.
+  placeRef() {
+    let p = this.parent();
+    if (p instanceof Tag && p.isDynamicType()) {
+      return p.isDetached() || p.tvar() == p.fragment().tvar()
+        ? p.placeRef()
+        : p.fragment().tvar();
+    }
+    return this.parentRef();
+  }
+
   hasDynamicParts() {
     if (
       this._dynamics.length == 0 &&
@@ -17906,6 +17918,24 @@ class Tag extends TagLike {
     if (isSlot) {
       // the slot is not supposed to be inserted immediately
       params[1] = "null";
+    }
+
+    // A tag that is created detached (an `if` branch, a keyed list item, a
+    // tag that a method returns) also gets the node it is placed under.
+    // The runtime uses it to adopt the server node at that place.
+    if (
+      params[1] == "null" &&
+      !isSelf &&
+      !isFragment &&
+      !isSlot &&
+      !this.option("reference") &&
+      !this.option("slotted")
+    ) {
+      if (!this._consumedBy) {
+        if (isReactive) params[5] = this.placeRef();
+      } else if (fragment && this.option("detached")) {
+        params[5] = fragment.tvar();
+      }
     }
 
     var ctor = M(
