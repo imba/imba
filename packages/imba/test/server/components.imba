@@ -20,4 +20,15 @@ tag nodash
 check "a tag without a dash in its name renders" do
 	assert.equal String(<nodash>), '<nodash-tag class="_ssr_"><b>inside</b></nodash-tag>'
 
+tag hooks-page
+	def render
+		<self>
+			<global.overlay> <b> "global content"
+			<teleport to="#modal"> <i> "teleport content"
+			<p> "after"
+
+check "teleport and global write their element and no content" do
+	let hook = 'style="display:none !important;"></i-'
+	assert.equal String(<hooks-page>), "<hooks-page class=\"_ssr_\"><i-global class=\"_ssr_ overlay\" {hook}global><i-teleport class=\"_ssr_\" {hook}teleport><p>after</p></hooks-page>"
+
 process.exit(1) if failed
