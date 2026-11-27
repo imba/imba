@@ -132,11 +132,19 @@ const escapeAttributeValue = do(val)
 		str = str.replace(/\"/g,"&quot;")
 	return str
 
+# Text of a script or style element must not end the element early.
+# The HTML standard recommends to escape `<!--`, `<script` and `</script` in scripts.
+# `\u003C` means `<` in JavaScript and JSON strings. `\/` means `/` in CSS.
+const escapeRawText = do(str, nodeName)
+	if nodeName == 'style'
+		return str.replace(/<\/style/gi,'<\\/style')
+	return str.replace(/<(!--|\/?script)/gi) do(m,rest) '\\u003C' + rest
+
 const escapeTextContent = do(val, nodeName)
 	let str = typeof val == 'string' ? val : String(val)
 
 	if nodeName == 'script' or nodeName == 'style'
-		return str
+		return escapeRawText(str,nodeName)
 
 	if str.indexOf('&') >= 0
 		str = str.replace(/\&/g,"&amp;")

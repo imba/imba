@@ -47,4 +47,16 @@ check "dynamic text in script and style stays raw" do
 	let rule = '.row > div \{ color: red; \}'
 	assert.equal String(<style> rule), "<style>{rule}</style>"
 
+check "script text cannot end the script element" do
+	let json = JSON.stringify({name: '</script><script>alert(1)</script><!--'})
+	let html = String(<script type="application/ld+json"> json)
+	let text = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'))
+	assert.ok !(/<\/script|<script|<!--/i).test(text), html
+	assert.deepEqual JSON.parse(text), JSON.parse(json)
+
+check "style text cannot end the style element" do
+	let rule = '.a::after \{ content: "</style><script>alert(1)</script>"; \}'
+	let html = String(<style> rule)
+	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
+
 process.exit(1) if failed
