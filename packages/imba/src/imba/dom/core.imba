@@ -14,6 +14,9 @@ import {getDeepPropertyDescriptor} from '../utils'
 
 const manifest = {}
 
+# The `use_*` functions of the runtime record the features that the program uses here.
+global.imba ||= {}
+
 let asl = null
 
 export class Location < URL
