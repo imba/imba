@@ -34,6 +34,7 @@ export def use_window
 
 # The HTML parser drops a line feed that comes right after these start tags.
 const leadingNewlineElements = {pre: yes, textarea: yes, listing: yes}
+const textOnlyElements = {script: yes, style: yes, textarea: yes, title: yes, xmp: yes, iframe: yes, noembed: yes, noframes: yes, noscript: yes, plaintext: yes}
 
 const voidElements = {
 	area: yes
@@ -474,6 +475,11 @@ export class Text < Node
 	get outerHTML
 		self.textContent
 
+# The last ` data-ssr` number in the current serialization, and the depth of
+# nested `outerHTML` calls (the number starts again at depth 0).
+let adoptIds = 0
+let adoptDepth = 0
+
 export class Comment < Node
 
 	def constructor value
@@ -488,6 +494,56 @@ export class Comment < Node
 		if self.tag and self.tag.toNodeString
 			return self.tag.toNodeString()
 		self.outerHTML
+
+# The start of slot content: `<!--[N-->` for the default slot of the
+# component with ` data-ssr="N"`, `<!--[N.name-->` for a named slot.
+class SlotStart < Comment
+	def constructor slot
+		super('')
+		#slot = slot
+
+	get outerHTML
+		let slot = #slot
+		let id = slot.##up..#adoptId
+		return '' unless id
+		let name = slot.#slotName
+		"<!--[{id}{name == '__' ? '' : '.' + name}-->"
+
+# Called by fragments for slot content when the server writes adoption markers.
+export def createSlotStart slot
+	global.imba.adoptable ? new SlotStart(slot) : null
+
+# The children of `el` as HTML that the browser can adopt: a Text node that
+# follows another Text node, or that is empty, gets `<!--|-->` first, so the
+# browser parser keeps one node for each.
+def adoptableHTML el
+	let o = ""
+	let textBefore = no
+	# the browser reads the content of these elements as text: no comments
+	let raw = textOnlyElements[el.nodeName]
+	for item in el.childNodes
+		let str = null
+		if typeof item == 'string'
+			str = item
+		elif item isa Number
+			str = "" + item
+		elif item isa Text
+			str = String(item.textContent ?? '')
+		if str !== null
+			if raw
+				o += escapeTextContent(str,el.nodeName)
+				continue
+			if str === ''
+				o += '<!--|-->'
+				textBefore = no
+				continue
+			o += '<!--|-->' if textBefore
+			textBefore = yes
+			o += escapeTextContent(str,el.nodeName)
+		elif item
+			textBefore = no
+			o += item.outerHTML
+	return o
 
 export class Element < Node
 
@@ -603,6 +659,9 @@ export class Element < Node
 		if self.textContent != undefined
 			return escapeTextContent(self.textContent,self.nodeName)
 
+		if global.imba.adoptable
+			return adoptableHTML(self)
+
 		for item,i in self.childNodes
 			if typeof item == 'string'
 				o += escapeTextContent(item,self.nodeName)
@@ -631,8 +690,18 @@ export class Element < Node
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
 			self.dehydrate!
 
+		#adoptId = null
+		if global.imba.adoptable
+			adoptIds = 0 if adoptDepth == 0
+			if self.__slots
+				for own name,slot of self.__slots
+					if slot and slot.parentNode
+						#adoptId = ++adoptIds
+						break
+
 		sel += " id=\"{escapeAttributeValue(idattr)}\"" if idattr
 		sel += " class=\"{escapeAttributeValue(cls)}\"" if cls
+		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and global.imba.adoptable
 
 		for own key,value of self.attributes
 			continue if key == 'id' and idattr
@@ -650,7 +719,12 @@ export class Element < Node
 		if voidElements[typ]
 			return "<{sel}>"
 		else
-			let html = self.innerHTML
+			adoptDepth++
+			let html
+			try
+				html = self.innerHTML
+			finally
+				adoptDepth--
 			html = '\n' + html if html[0] == '\n' and leadingNewlineElements[typ]
 			return "<{sel}>{html}</{typ}>"
 

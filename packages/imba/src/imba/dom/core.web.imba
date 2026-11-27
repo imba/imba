@@ -3,6 +3,7 @@
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
 import {RenderContext,createRenderContext,renderer} from './context'
+import {claim,claimElementAt,claimChildren,claimMissed,claimInsert,claimBefore,claimPlace,claimNote} from './claim'
 
 const IEvent = window.Event
 const IUIEvent = window.UIEvent
@@ -174,6 +175,11 @@ extend class Node
 	def #getDynamicContext sym,key
 		#getRenderContext(sym).#getRenderContext(key)
 
+	# The node that holds the claim cursor for children made under this node,
+	# while it is under adoption; otherwise null.
+	get #claimHolder
+		##claimAt === undefined ? null : self
+
 	def #insertChild newnode, refnode
 		newnode.#insertInto(self,refnode)
 
@@ -190,6 +196,9 @@ extend class Node
 
 	# can override if the element itself wants ot deal with this
 	def #insertInto parent, before = null
+		if claim.depth
+			return this if claimInsert(self,parent)
+			before ||= claimBefore(parent)
 		# TODO add renderer.moving handling
 		if before
 			parent.insertBefore(self,before)
@@ -198,6 +207,9 @@ extend class Node
 		return this
 
 	def #insertIntoDeopt parent, before
+		if claim.depth
+			return this if claimInsert(#domNode or self,parent)
+			before ||= claimBefore(parent)
 		# TODO add renderer.moving handling
 		if before
 			parent.insertBefore(#domNode or self,before)
@@ -254,6 +266,8 @@ extend class Node
 		this
 
 	def #placeChild item, f, prev
+		if claim.depth and prev === undefined and ##claimAt !== undefined
+			return claimPlace(self,item)
 
 		let type = typeof item
 
@@ -424,7 +438,55 @@ extend class Element
 Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
 
-export def createElement name, parent, flags, text
+# Compares the classes of an adopted element with its static classes
+# `flags`, and writes `flags` when a static class is missing. More classes on
+# the server can come from dynamic flags, which the first render writes.
+def claimClasses el, flags, svg
+	let cur = el.getAttribute('class')
+	let want = flags ? flags.trim! : ''
+	return if cur === want or (!cur and !want)
+	let have = cur ? cur.split(' ') : []
+	for token in want.split(' ')
+		if token and have.indexOf(token) == -1
+			claimNote('class',el,want,el)
+			svg ? el.setAttribute('class',flags) : (el.className = flags)
+			return
+	claim.classChecks.push(el,flags,svg)
+	return
+
+# The static text of an adopted element: kept when equal.
+def claimText el, text
+	let t = el.firstChild
+	let str = String(text)
+	unless (t and t.nodeType == 3 and !t.nextSibling and t.data == str) or (str == '' and !t)
+		claimNote('text',el,str,t)
+		el.textContent = str
+	el.##claimAt = null
+	return
+
+# Takes the server element at the cursor of `holder`, or makes a new one.
+def claimElement holder, name, parent, flags, text, svg
+	let el = claimElementAt(holder,name)
+	if el
+		claimChildren(el)
+		claimClasses(el,flags,svg)
+		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
+	else
+		el = svg ? makeSVGElement(name,null,flags,text) : makeElement(name,null,flags,text)
+		claimMissed(holder,el,"<{name}>")
+	if parent and parent.#appendChild
+		parent.#appendChild(el)
+	return el
+
+# `place` is the node that a detached element (an `if` branch, a keyed list
+# item, a tag that a method returns) is placed under.
+export def createElement name, parent, flags, text, style, place
+	if claim.depth
+		let holder = (parent or place)..#claimHolder
+		return claimElement(holder,name,parent,flags,text,no) if holder
+	makeElement(name,parent,flags,text)
+
+def makeElement name, parent, flags, text
 	let el = document.createElement(name)
 
 	el.className = flags if flags
@@ -483,6 +545,11 @@ extend class SVGElement
 extend class SVGSVGElement
 
 	set src value
+		if claim.depth and ##claimAt !== undefined and firstChild and #src === undefined
+			# adopted icon: the server wrote the same content
+			#src = value
+			##claimAt = null
+			return
 		if #src =? value
 			if value and value.adoptNode
 				value.adoptNode(self)
@@ -493,7 +560,13 @@ extend class SVGSVGElement
 				innerHTML = value.content
 		return
 
-export def createSVGElement name, parent, flags, text, ctx
+export def createSVGElement name, parent, flags, text, ctx, place
+	if claim.depth
+		let holder = (parent or place)..#claimHolder
+		return claimElement(holder,name,parent,flags,text,yes) if holder
+	makeSVGElement(name,parent,flags,text)
+
+def makeSVGElement name, parent, flags, text
 	let el = document.createElementNS("http://www.w3.org/2000/svg",name)
 
 	if flags
@@ -509,6 +582,10 @@ export def createSVGElement name, parent, flags, text, ctx
 
 export def createComment text
 	document.createComment(text)
+
+# Only the server writes slot start markers.
+export def createSlotStart slot
+	null
 
 export def createTextNode text
 	document.createTextNode(text)
@@ -555,8 +632,65 @@ def getCustomDescriptors el, klass
 
 	return props
 
+# Takes the server element of a component at the cursor of `holder`.
+def claimComponent holder, name, parent, flags, text
+	if typeof name != 'string'
+		if name and name.nodeName
+			name = name.nodeName
+
+	let cmpname = CustomTagToElementNames[name] or name
+	let cls = CustomTagConstructors[name]
+	let typ = cls and cls.prototype.#htmlNodeName
+	let el
+	if typ
+		# without customized built-in elements (Safari) the component is made new
+		return null unless supportsCustomizedBuiltInElements
+		el = claimElementAt(holder,typ,cmpname)
+	else
+		el = claimElementAt(holder,cmpname)
+	return null unless el
+
+	if claim.dev
+		let attrs = {}
+		for attr in el.attributes
+			attrs[attr.name] = attr.value
+		claim.snapshots.push([el,attrs])
+
+	el.##parent = parent
+	unless el.__F & $EL_INITED$
+		el.##claimAt = el.firstChild
+		el.#__init__!
+		el.##inited!
+	if el.__F & $EL_RENDERED$ and el.setup
+		# An island that `adopt` set up before: the render of the parent calls
+		# setup only when the component has one, so hide it until the end.
+		Object.defineProperty(el,'setup',value: null, configurable: yes, writable: yes)
+		claim.islands.push(el)
+	claim.mounts.push(el)
+
+	if text !== null
+		el.#getSlot('__').text$(text)
+
+	if flags or el.flags$ns
+		# writes the whole class, without `_ssr_`
+		el.flag$(flags or '')
+	elif el.className.indexOf('_ssr_') >= 0
+		el.classList.remove('_ssr_')
+	return el
+
 # Registry
-export def createComponent name, parent, flags, text, ctx
+export def createComponent name, parent, flags, text, ctx, place
+	if claim.depth
+		let holder = (parent or place)..#claimHolder
+		if holder
+			let el = claimComponent(holder,name,parent,flags,text)
+			return el if el
+			el = makeComponent(name,parent,flags,text)
+			claimMissed(holder,el,"<{name.nodeName or name}>")
+			return el
+	makeComponent(name,parent,flags,text)
+
+def makeComponent name, parent, flags, text
 	# the component could have a different web-components name?
 	let el
 
@@ -600,8 +734,11 @@ export def createComponent name, parent, flags, text, ctx
 		el.flag$(flags or '')
 	return el
 
-export def createDynamic value, parent, flags, text
+export def createDynamic value, parent, flags, text, style, place
 	if value == null or value == undefined
+		if claim.depth
+			let holder = (parent or place)..#claimHolder
+			return claimPlace(holder,null) if holder
 		return createComment('')
 	elif value isa Node
 		# check if node already exists somewhere else in dom
@@ -609,7 +746,7 @@ export def createDynamic value, parent, flags, text
 	elif value.#isRichElement
 		return value
 	else
-		return createComponent(value,parent,flags,text)
+		return createComponent(value,parent,flags,text,style,place)
 
 export def getTagType name, klass
 	# TODO follow same structure as ssr TYPES

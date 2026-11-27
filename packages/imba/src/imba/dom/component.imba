@@ -7,6 +7,15 @@ import {scheduler} from '../scheduler'
 
 import {renderer} from './context'
 import {emit} from '../utils'
+import {claim,claimCommit,claimOverBudget,claimFinish,claimInsert,claimBefore} from './claim'
+
+# A page whose root element has `data-imba-adopt` keeps its server components
+# as they are until `adopt` takes them.
+let adoptPage = null
+def isAdoptPage
+	if adoptPage === null
+		adoptPage = !!global.document..documentElement..hasAttribute('data-imba-adopt')
+	adoptPage
 
 export const hydrator = new class
 	items = []
@@ -18,7 +27,7 @@ export const hydrator = new class
 		let item = null
 
 		while item = items.shift!
-			continue if !item.parentNode or item.hydrated?
+			continue if !item.isConnected or item.hydrated?
 			# Mark as inited to stop connectedCallback from early exit
 			let prev = current
 			current = item
@@ -31,6 +40,7 @@ export const hydrator = new class
 		return
 
 	def queue item
+		return if isAdoptPage! and item.classList.contains('_ssr_')
 		# let len = items.push(item)
 		let len = items.length
 		let idx = 0
@@ -165,6 +175,9 @@ export class Component < HTMLElement
 		unless render?
 			__F |= $EL_UNRENDERED$
 			return self
+		if ##claimAt !== undefined and !(__F & $EL_RENDERED$)
+			# first render of an adopted component
+			return claimCommit(self)
 		__F |= $EL_RENDERING$
 		render && render()
 		rendered()
@@ -257,11 +270,18 @@ export class Component < HTMLElement
 		self
 
 	def #afterVisit
+		if claim.depth and ##claimAt !== undefined and !(__F & $EL_RENDERED$) and claimOverBudget!
+			# the task has used its budget: the server nodes stay as they are until a later task
+			claim.deferred.push(self)
+			return
 		visit()
 		##visitContext = null if ##visitContext
 
 	# can override if the element itself wants ot deal with this
 	def #insertInto parent, before = null
+		if claim.depth
+			return self if claimInsert(self,parent)
+			before ||= claimBefore(parent)
 		if mounted? and parent.moveBefore and true
 			parent.moveBefore(self,before)
 		else
@@ -274,6 +294,9 @@ export class Component < HTMLElement
 
 	def #insertIntoDeopt parent, before
 		# log '#insertIntoDeopt',parent,before
+		if claim.depth
+			return self if claimInsert(#domNode or self,parent)
+			before ||= claimBefore(parent)
 		if mounted? and parent.moveBefore and true
 			parent.moveBefore(#domNode or self,before)
 		else
@@ -314,6 +337,11 @@ export class Component < HTMLElement
 		let flags = __F
 		let inited = flags & $EL_INITED$
 		let awakened = flags & $EL_AWAKENED$
+
+		if claim.depth and inited and !(flags & ($EL_MOUNTING$ | $EL_MOUNTED$ | $EL_MOVING$))
+			# inserted during an adoption render: mounts when the adoption ends
+			claim.mounts.push(self)
+			return
 
 		if flags & $EL_MOVING$
 			__F = flags & (~$EL_MOVING$)
@@ -382,3 +410,35 @@ export class Component < HTMLElement
 
 # Backwards compatibility
 export const ImbaElement = Component
+
+###
+Adopts the server element `el` of a component: its first render takes the
+server nodes instead of making new nodes. Later renders work as usual.
+Options: `props` (values to set before the render), `budget` (milliseconds
+per task; children that do not fit wait for a later task), `dev` (report
+each repair in `adopt.report`), `schedule` (default yes, as `imba.mount`).
+###
+export def adopt el, o = {}
+	claim.dev = !!o.dev
+	claim.budget = o.budget ?? Infinity
+	claim.slice = global.performance.now!
+
+	unless el.__F & $EL_INITED$
+		el.##claimAt = el.firstChild
+		el.#__init__!
+		el.##inited!
+	el.classList.remove('_ssr_')
+	el.flags$ext = el.className
+	Object.assign(el,o.props) if o.props
+	el.__F |= $EL_SCHEDULE$ unless o.schedule === no
+	claim.mounts.push(el)
+	el.setup(0,null) if el.setup and !(el.__F & $EL_RENDERED$)
+	el.commit!
+	if claim.depth == 0 and claim.mounts.length
+		claimFinish!
+	return el
+
+adopt.claim = claim
+
+let instance = global.imba ||= {}
+instance.adopt = adopt

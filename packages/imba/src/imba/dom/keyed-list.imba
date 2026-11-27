@@ -1,6 +1,7 @@
 # imba$stdlib=1
 import {createComment} from './core'
 import {Fragment} from './fragment'
+import {claim,claimEndComment,claimParentOf} from './claim'
 import {RenderContext} from './context'
 
 class KeyedTagFragment < Fragment
@@ -18,7 +19,10 @@ class KeyedTagFragment < Fragment
 		array = childNodes
 		self.$ = new RenderContext(self,Symbol!)
 
-		if !(f & $TAG_LAST_CHILD$)
+		if claim.depth and parent and parent.#claimHolder
+			# under adoption: #afterVisit takes the end comment after the items
+			#claimFirst = yes
+		elif !(f & $TAG_LAST_CHILD$)
 			#end = createComment('map')
 
 		if parent
@@ -127,9 +131,23 @@ class KeyedTagFragment < Fragment
 		# parent.#removeChild(#start) if #start
 		parentNode = null
 
+	get #claimHolder
+		##parent..#claimHolder
+
 	def #afterVisit index
 		unless #domFlags & $TAG_INITED$
 			#domFlags |= $TAG_INITED$
+			if #claimFirst
+				#claimFirst = no
+				let holder = #claimHolder
+				if holder
+					# items made because the server items did not fit go in now
+					let par = claimParentOf(holder)
+					for item in self.array
+						item.#insertInto(par,null)
+					#end = claimEndComment(holder,'map') unless #domFlags & $TAG_LAST_CHILD$
+				elif !(#domFlags & $TAG_LAST_CHILD$)
+					#end = createComment('map')
 			# what if parent was not even set yet?
 			return
 
