@@ -529,11 +529,12 @@ export class Document
 			return el
 		return self.createElement(name)
 
+	# `createTextNode(undefined)` gives "undefined", as in the browser.
 	def createTextNode value
-		return new Text(value)
+		return new Text(String(value))
 
 	def createComment value
-		return new Comment(value)
+		return new Comment(String(value))
 
 	def createDocumentFragment
 		return new DocumentFragment
@@ -1249,9 +1250,9 @@ export class Node
 
 export class Text < Node
 
-	def constructor str
+	def constructor value = ''
 		super()
-		self.textContent = str ?? ''
+		#data = String(value)
 		self
 
 	get nodeType
@@ -1264,16 +1265,24 @@ export class Text < Node
 		NO_NODES
 
 	get data
-		String(self.textContent)
+		#data
 
+	# `null` gives an empty text and `undefined` gives "undefined", as in the browser.
 	set data value
-		self.textContent = value == null ? '' : String(value)
+		#data = value === null ? '' : String(value)
 
 	get nodeValue
-		self.data
+		#data
 
 	set nodeValue value
-		self.data = value
+		self.textContent = value
+
+	get textContent
+		#data
+
+	# `null` and `undefined` give an empty text, as in the browser.
+	set textContent value
+		#data = value == null ? '' : String(value)
 
 	get length
 		self.data.length
@@ -1286,9 +1295,9 @@ export class Text < Node
 
 export class Comment < Node
 
-	def constructor value
+	def constructor value = ''
 		super()
-		self.value = value
+		self.value = String(value)
 
 	get nodeType
 		8
@@ -1302,20 +1311,22 @@ export class Comment < Node
 	get data
 		String(self.value ?? '')
 
+	# `null` gives an empty text and `undefined` gives "undefined", as in the browser.
 	set data value
-		self.value = value == null ? '' : String(value)
+		self.value = value === null ? '' : String(value)
 
 	get nodeValue
 		self.data
 
 	set nodeValue value
-		self.data = value
+		self.textContent = value
 
 	get textContent
 		self.data
 
+	# `null` and `undefined` give an empty text, as in the browser.
 	set textContent value
-		self.data = value
+		self.value = value == null ? '' : String(value)
 
 	get outerHTML
 		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
@@ -1619,9 +1630,10 @@ export class Element < Node
 		self
 
 	# The server keeps the HTML as text, so the tree members do not see its nodes.
+	# `null` gives an empty text and `undefined` gives "undefined", as in the browser.
 	set innerHTML value
 		#clearChildren!
-		#innerHTML = value
+		#innerHTML = value === null ? '' : String(value)
 
 	get innerHTML
 		# a component that renderStream deferred renders before its children are read
@@ -1979,8 +1991,9 @@ export class HTMLElement < Element
 		self.textContent
 
 	# Sets the text, with a `br` element for each line break, as in the browser.
+	# `null` gives an empty text and `undefined` gives "undefined".
 	set innerText value
-		let parts = (value == null ? '' : String(value)).split(/\r\n|\r|\n/)
+		let parts = (value === null ? '' : String(value)).split(/\r\n|\r|\n/)
 		#clearChildren!
 		for part,i in parts
 			self.appendChild(doc.createElement('br')) if i > 0
