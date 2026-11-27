@@ -132,6 +132,7 @@ def storeAttribute el, name, value
 		setClassText(el,value)
 		return
 	el.##style.#clear! if name == 'style' and el.##style
+	nonceAttributeChanging(el,value) if name == 'nonce'
 	# With no prototype, a name such as `__proto__` is an own key as any other.
 	el.attributes = Object.create(null) if el.attributes === NO_ATTRIBUTES
 	if changesSelection(name)
@@ -153,6 +154,7 @@ def deleteAttribute el, name
 	let old = attrs[name]
 	# If the attribute is before the class attribute, the class attribute is now one place earlier.
 	el.#classAt -= 1 if el.#classAt and Object.keys(attrs).indexOf(name) < el.#classAt
+	nonceAttributeChanging(el,null) if name == 'nonce'
 	delete attrs[name]
 	el.#attributeChanged(name,old) if changesSelection(name)
 	return
@@ -167,6 +169,31 @@ def readAttribute el, name
 		let text = styleText(el)
 		return (text or HAS_OWN.call(attrs,'style')) ? text : null
 	HAS_OWN.call(attrs,name) ? attrs[name] : null
+
+# Gives the nonce of the element `el`: the value of the nonce attribute, until
+# code sets the nonce.
+def nonceOf el
+	let state = el[STATE]
+	return state.nonce if state and Reflect.has(state,'nonce')
+	readAttribute(el,'nonce') ?? ''
+
+# Runs before the nonce attribute of the element `el` gets the value `value`, or
+# before its removal if `value` is null. As in Chromium, a value that is not empty
+# becomes the nonce, an empty value keeps the nonce, and a removal empties it.
+def nonceAttributeChanging el, value
+	if value === ''
+		(el[STATE] ||= {}).nonce = nonceOf(el)
+	elif el[STATE]
+		delete el[STATE].nonce
+	return
+
+# Gives `copy` the states `names` that code set on the element `el`.
+def copyStates el, copy, names
+	let state = el[STATE]
+	return unless state
+	for name in names
+		(copy[STATE] ||= {})[name] = state[name] if Reflect.has(state,name)
+	return
 
 # Gives the names of the attributes of the element `el`, in the order in which
 # code added them. A style attribute that only `style` declarations give comes last.
@@ -1775,8 +1802,10 @@ export class Element < Node
 				copy.appendChild(child.cloneNode(yes))
 		return copy
 
-	# Gives `copy` the states that a copy keeps in the browser.
+	# Gives `copy` the states that a copy keeps in the browser. As in Chromium,
+	# a copy keeps the nonce if the element has a nonce attribute.
 	def #cloneState copy
+		copyStates(self,copy,['nonce']) if readAttribute(self,'nonce') != null
 		return
 
 	# The server DOM does not query elements. These queries throw an error that
@@ -2226,13 +2255,15 @@ export class HTMLInputElement < HTMLElement
 
 	# A copy keeps the value and the checked and indeterminate states, as in the browser.
 	def #cloneState copy
-		copy[STATE] = Object.assign({},self[STATE]) if self[STATE]
+		super
+		copyStates(self,copy,['value','checked','indeterminate'])
 
 export class HTMLTextAreaElement < HTMLElement
 
 	# A copy keeps the value, as in the browser.
 	def #cloneState copy
-		copy[STATE] = Object.assign({},self[STATE]) if self[STATE]
+		super
+		copyStates(self,copy,['value'])
 
 export class HTMLButtonElement < HTMLElement
 
@@ -2479,6 +2510,17 @@ export class SVGElement < Element
 		else
 			self[key] = value
 		return
+
+# The nonce is the value of the nonce attribute, until code sets the nonce, as in
+# the browser. It is enumerable, as an IDL property is.
+const NONCE = {
+	get: do nonceOf(this)
+	set: do(value) (this[STATE] ||= {}).nonce = String(value)
+	enumerable: yes
+	configurable: yes
+}
+Object.defineProperty(HTMLElement.prototype,'nonce',NONCE)
+Object.defineProperty(SVGElement.prototype,'nonce',NONCE)
 
 export class SVGGraphicsElement < SVGElement
 
