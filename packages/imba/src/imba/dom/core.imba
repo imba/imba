@@ -558,6 +558,11 @@ const escapeTextContent = do(val, nodeName)
 		str = str.replace(TEXT_SPECIAL_ALL,escapeChar)
 	return str
 
+# Gives the error of the element query `method`, such as querySelector, when
+# code calls it on `target` ('element' or 'document') with `arg`.
+def noElementQuery method, arg, target = 'element'
+	new Error("{target}.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
+
 # could create a fake document
 export class Document
 
@@ -628,8 +633,25 @@ export class Document
 	def createDocumentFragment
 		return new DocumentFragment
 
+	# The server DOM does not query elements. These queries throw an error that
+	# names the call and its argument.
 	def getElementById id
-		return null
+		throw noElementQuery('getElementById',id,'document')
+
+	def getElementsByClassName names
+		throw noElementQuery('getElementsByClassName',names,'document')
+
+	def getElementsByName name
+		throw noElementQuery('getElementsByName',name,'document')
+
+	def getElementsByTagName name
+		throw noElementQuery('getElementsByTagName',name,'document')
+
+	def querySelector selectors
+		throw noElementQuery('querySelector',selectors,'document')
+
+	def querySelectorAll selectors
+		throw noElementQuery('querySelectorAll',selectors,'document')
 
 const doc = new Document
 
@@ -874,11 +896,6 @@ def checkHierarchy parent, node
 	if node === parent or (node.childNodes..length and node.contains(parent))
 		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
 	return
-
-# Gives the error of the element query `method`, such as querySelector, when
-# code calls it with `arg`.
-def noElementQuery method, arg
-	new Error("element.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
 
 # Removes the children of the fragment `frag` and returns them in order.
 def takeChildren frag
