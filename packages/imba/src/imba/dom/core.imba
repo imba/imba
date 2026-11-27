@@ -1323,6 +1323,9 @@ export class Text < Node
 	get length
 		self.data.length
 
+	def cloneNode
+		new Text(#data)
+
 	get outerHTML
 		self.textContent
 
@@ -1363,6 +1366,9 @@ export class Comment < Node
 	# `null` and `undefined` give an empty text, as in the browser.
 	set textContent value
 		self.value = value == null ? '' : String(value)
+
+	def cloneNode
+		new Comment(self.data)
 
 	get outerHTML
 		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
@@ -1740,6 +1746,28 @@ export class Element < Node
 		checkHierarchy(self,node) if node
 		#clearChildren!
 		self.appendChild(node) if node
+		return
+
+	# Gives a copy of the element and its attributes. With `deep`, the copy also
+	# has copies of the child nodes, as in the browser.
+	def cloneNode deep = no
+		let copy = new self.constructor(#elementName)
+		copy.#elementName = #elementName
+		unless self.attributes === NO_ATTRIBUTES
+			for own name,value of self.attributes
+				storeAttribute(copy,name,value)
+		copy[CLASS_TEXT] = self[CLASS_TEXT]
+		copy.#classAt = #classAt
+		Object.assign(copy.style,##style) if ##style
+		self.#cloneState(copy)
+		if deep
+			copy.#innerHTML = #innerHTML
+			for child in self.childNodes
+				copy.appendChild(child.cloneNode(yes))
+		return copy
+
+	# Gives `copy` the states that a copy keeps in the browser.
+	def #cloneState copy
 		return
 
 	# The server DOM does not query elements. These queries throw an error that
@@ -2187,7 +2215,16 @@ export class HTMLInputElement < HTMLElement
 		else
 			INPUT_VALUE.set.call(self,value)
 
+	# A copy keeps the value and the checked and indeterminate states, as in the browser.
+	def #cloneState copy
+		copy[STATE] = Object.assign({},self[STATE]) if self[STATE]
+
 export class HTMLTextAreaElement < HTMLElement
+
+	# A copy keeps the value, as in the browser.
+	def #cloneState copy
+		copy[STATE] = Object.assign({},self[STATE]) if self[STATE]
+
 export class HTMLButtonElement < HTMLElement
 
 export class HTMLOptionElement < HTMLElement

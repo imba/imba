@@ -157,6 +157,91 @@ check "a fragment inserts its children and becomes empty" do
 	assert.equal String(el), '<div><s>0</s><b>1</b><u>3</u></div>'
 	assert.equal el.childNodes.length, 3
 
+tag clone-box
+	def render
+		<self> <i> "box"
+
+tag clone-pic < img
+
+check "cloneNode copies the node, and with deep also its descendants" do
+	let el = <div#main.b title="t" data-k="v"> <span.s> "hi"
+	el.appendChild(document.createComment('c'))
+	let copy = el.cloneNode(yes)
+	assert.equal String(copy), '<div id="main" class="b" title="t" data-k="v"><span class="s">hi</span><!--c--></div>'
+	assert.notEqual copy.firstChild, el.firstChild
+	assert.equal copy.firstChild.parentNode, copy
+	assert.equal copy.firstChild.firstChild.data, 'hi'
+	assert.strictEqual el.firstChild.cloneNode!.parentNode, null
+	assert.equal el.cloneNode!.childNodes.length, 0
+	copy.firstChild.textContent = 'changed'
+	copy.setAttribute('title','u')
+	copy.classList.add('c')
+	assert.equal String(el), '<div id="main" class="b" title="t" data-k="v"><span class="s">hi</span><!--c--></div>'
+	let text = document.createTextNode('t')
+	assert.notEqual text.cloneNode!, text
+	assert.equal text.cloneNode!.data, 't'
+	let frag = document.createDocumentFragment!
+	frag.append('a',<i> "b")
+	assert.equal frag.cloneNode(yes).childNodes.length, 2
+	assert.equal frag.cloneNode!.nodeType, 11
+
+check "a copy keeps the attribute order, the style and the HTML of innerHTML" do
+	let el = <div>
+	el.setAttribute('title','t')
+	el.className = 'c'
+	el.setAttribute('lang','en')
+	el.style.color = 'red'
+	let copy = el.cloneNode!
+	assert.deepEqual copy.getAttributeNames!, ['title','class','lang','style']
+	assert.equal copy.style.color, 'red'
+	el.style.color = 'blue'
+	assert.equal copy.style.color, 'red'
+	let p = <p>
+	p.innerHTML = '<b>x</b>y'
+	assert.equal p.cloneNode(yes).innerHTML, '<b>x</b>y'
+	assert.equal p.cloneNode!.innerHTML, ''
+	let svg = <svg viewBox="0 0 1 1"> <circle r=1>
+	let svgCopy = svg.cloneNode(yes)
+	assert.equal svgCopy.getAttribute('viewBox'), '0 0 1 1'
+	assert.equal svgCopy.firstChild.namespaceURI, 'http://www.w3.org/2000/svg'
+	assert.equal svgCopy.firstChild.nodeName, 'circle'
+
+check "a copy keeps the state of an input and a textarea, as in the browser" do
+	let input = <input type='checkbox'>
+	input.checked = yes
+	input.indeterminate = yes
+	input.value = 'typed'
+	let copy = input.cloneNode!
+	assert.deepEqual [copy.checked,copy.indeterminate,copy.value], [yes,yes,'typed']
+	copy.value = 'other'
+	assert.equal input.value, 'typed'
+	let area = <textarea>
+	area.textContent = 'text'
+	area.value = 'typed'
+	assert.equal area.cloneNode!.value, 'typed'
+	let option = <option>
+	option.selected = yes
+	assert.equal option.cloneNode!.selected, no
+	option.setAttribute('selected','')
+	option.selected = no
+	assert.equal option.cloneNode!.selected, yes
+	let select = <select>
+		<option> 'a'
+		<option> 'b'
+	select.selectedIndex = 1
+	assert.equal select.cloneNode(yes).selectedIndex, 0
+
+check "a copy of a component or a customized built-in element has its class" do
+	let box = <clone-box>
+	let copy = box.cloneNode(yes)
+	assert.equal copy.constructor, box.constructor
+	assert.equal copy.localName, 'clone-box'
+	let pic = <clone-pic src='/a.png' alt='A'>
+	let picCopy = pic.cloneNode!
+	assert.equal picCopy.constructor, pic.constructor
+	assert.equal picCopy.localName, 'img'
+	assert.equal picCopy.alt, 'A'
+
 check "textContent gives the text of the descendants and replaces the children" do
 	let el = three!
 	el.appendChild(document.createComment('not text'))
