@@ -1,7 +1,7 @@
 # imba$stdlib=1
 import {createComment} from './core'
 import {Fragment} from './fragment'
-import {claim,claimEndComment,claimParentOf} from './claim'
+import {claim,claimEndComment,claimHolderFor,claimParentOf} from './claim'
 import {RenderContext} from './context'
 
 class KeyedTagFragment < Fragment
@@ -41,6 +41,11 @@ class KeyedTagFragment < Fragment
 		unless #domFlags & $TAG_INITED$
 
 			self.array.push(item)
+			if #claimFirst and item.#claimPlaceIn and !item.#end
+				# a fragment item is complete: it takes its end comment before the
+				# next item claims, also when the list has no place yet (in a slot)
+				let holder = claimHolderFor(self)
+				item.#end = claimEndComment(holder,'slot') if holder
 			self.#appendChild(item)
 			return
 
@@ -139,7 +144,7 @@ class KeyedTagFragment < Fragment
 			#domFlags |= $TAG_INITED$
 			if #claimFirst
 				#claimFirst = no
-				let holder = #claimHolder
+				let holder = claimHolderFor(self)
 				if holder
 					# items made because the server items did not fit go in now
 					let par = claimParentOf(holder)

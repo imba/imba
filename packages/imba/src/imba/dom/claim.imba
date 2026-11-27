@@ -38,8 +38,11 @@ export const claim = {
 	claimed: 0
 	created: 0
 	repaired: 0
-	# slot start markers by their text, made on the first slot claim
+	# slot start markers by their text (null for a text that is on the page
+	# more than once), made on the first slot claim
 	markers: null
+	# form controls that the visitor changed before the claim
+	inputs: []
 }
 
 export def resetClaimStats
@@ -84,17 +87,38 @@ export def claimNote kind, holder, want, got
 export def claimParentOf holder
 	holder.nodeType ? holder : holder.#claimParent
 
-# The cursor of `holder`, after the end comments of inline fragments that
-# wait for their end.
+# The cursor of `holder`.
 export def claimCursor holder
-	let at = holder.##claimAt
+	holder.##claimAt
+
+# Whether `node` is the fragment `frag` or is inside it (through the fragments
+# and lists that own `node`, up to the first element).
+def claimContains frag, node
+	let n = node
+	while n and !n.nodeType
+		return yes if n == frag
+		n = n.#claimOwner or n.##parent or n.##up
+	return no
+
+# Ends the inline fragments of `holder` that do not contain `node`: a node
+# made under `node` comes after them, so their end comments are at the cursor.
+def claimSettle holder, node
 	let pending = holder.##claimEnds
-	while pending and pending.length and at and at.nodeType == 8 and at.data == 'slot'
-		let frag = pending.pop!
-		frag.#end = at
+	while pending.length
+		let frag = pending[pending.length - 1]
+		break if claimContains(frag,node)
+		pending.pop!
+		frag.#end = claimEndComment(holder,'slot')
 		frag.#claimEndPending = no
-		at = holder.##claimAt = at.nextSibling
-	return at
+	return
+
+# The node with the cursor for a node made under `node` (an element, a
+# fragment or a list), or null when `node` is not under adoption.
+export def claimHolderFor node
+	let holder = node..#claimHolder
+	if holder and holder.##claimEnds and holder.##claimEnds.length
+		claimSettle(holder,node)
+	return holder
 
 # Takes the element at the cursor of `holder` when its tag name is `name`
 # (and its `is` attribute is `isName`).
@@ -251,8 +275,12 @@ export def claimReplace holder, node, old, kind
 	par.insertBefore(node,at and at.parentNode == par ? at : null) if par
 	return node
 
-# Finds the slot start marker `<!--[N-->` or `<!--[N.name-->`.
-export def claimMarker key
+# Finds the slot start marker `<!--[N-->` or `<!--[N.name-->` inside the
+# component `receiver`. The numbers restart in each server render, so a page
+# with two server renders has the same text twice (null in the map): then,
+# and for a marker that the map does not have, the search is inside
+# `receiver` only.
+export def claimMarker key, receiver
 	let map = claim.markers
 	unless map
 		map = claim.markers = new Map
@@ -260,29 +288,33 @@ export def claimMarker key
 		let n
 		while n = w.nextNode!
 			let d = n.data
-			map.set(d.slice(1),n) if d.charCodeAt(0) == 91
+			continue unless d.charCodeAt(0) == 91
+			let k = d.slice(1)
+			map.set(k,map.has(k) ? null : n)
 	let m = map.get(key)
-	return m and m.isConnected ? m : null
+	return m if m and receiver.contains(m)
+	let w = global.document.createTreeWalker(receiver,128)
+	let n
+	while n = w.nextNode!
+		return n if n.data.charCodeAt(0) == 91 and n.data.slice(1) == key
+	return null
 
 # Removes the server nodes that no creation call took, and ends the cursors.
 def sweep
 	let holders = claim.holders
 	claim.holders = []
 	for h in holders
-		if h.#isSlot and h.##claimAt !== undefined and h.##up and !(h.##up.__F & $EL_RENDERED$)
+		let up = h.##up
+		if h.#isSlot and h.##claimAt !== undefined and up and !(up.__F & $EL_RENDERED$) and up.isConnected
 			# the component that places this slot waits for a later task
 			claim.holders.push(h)
 			continue
+		if h.##claimEnds
+			# inline fragments that end with their holder
+			claimSettle(h,h) if h.##claimEnds.length
+			h.##claimEnds = undefined
 		let at = claimCursor(h)
 		let par = claimParentOf(h)
-		if h.##claimEnds
-			for frag in h.##claimEnds
-				# no end comment on the server: make one after its children
-				frag.#end = global.document.createComment('slot')
-				frag.#claimEndPending = no
-				claim.created++
-				par.insertBefore(frag.#end,at and at.parentNode == par ? at : null) if par
-			h.##claimEnds = undefined
 		# a slot ends at its end comment; the node that holds it sweeps the rest
 		if at and par and at.parentNode == par and !h.#isSlot
 			claimRemoveRange(h,at,null)
@@ -291,6 +323,26 @@ def sweep
 
 # Writes the static classes of the elements whose server classes have more
 # classes, when the first render did not write their dynamic flags.
+# Ends the cursors of the nodes from index `mark` of the holders, when the
+# render that started there failed: its server nodes stay as they are.
+def claimAbandon mark
+	let i = mark
+	while i < claim.holders.length
+		let h = claim.holders[i++]
+		h.##claimAt = undefined
+		h.##claimEnds = undefined
+	claim.holders.length = mark
+	return
+
+# Ends the claim of a waiting component that is not in the page any more.
+def claimRelease comp
+	comp.##claimAt = undefined
+	claim.holders = claim.holders.filter do(h)
+		return yes unless h.##up == comp
+		h.##claimAt = undefined
+		return no
+	return
+
 def checkClasses
 	let list = claim.classChecks
 	claim.classChecks = []
@@ -339,7 +391,6 @@ export def claimFinish
 	sweep!
 	checkClasses! if claim.classChecks.length
 	devCheck! if claim.dev
-	claim.markers = null
 	for el in claim.islands
 		delete el.setup
 	claim.islands = []
@@ -349,9 +400,13 @@ export def claimFinish
 		let f = c.__F
 		if c.isConnected and (f & $EL_RENDERED$) and !(f & ($EL_MOUNTED$ | $EL_MOUNTING$))
 			c.connectedCallback!
-	if claim.deferred.length and !claim.scheduled
-		claim.scheduled = yes
-		global.setTimeout(claimDeferred,0)
+	claimReplayInputs! if claim.inputs.length
+	if claim.deferred.length
+		unless claim.scheduled
+			claim.scheduled = yes
+			global.setTimeout(claimDeferred,0)
+	else
+		claim.markers = null
 	return
 
 # Whether the current task has used its time budget.
@@ -368,9 +423,22 @@ export def claimDeferred
 				global.setTimeout(claimDeferred,0)
 				return
 			let c = claim.deferred.shift!
-			continue unless c.##claimAt !== undefined and !(c.__F & $EL_RENDERED$) and c.isConnected
+			if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
+				continue
+			unless c.isConnected
+				claimRelease(c)
+				continue
 			claim.mounts.push(c)
-			c.commit!
+			try
+				c.commit!
+			catch e
+				# the server nodes of `c` stay; the next components go on
+				global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+		# nothing waits: the slots of components that did not render end here
+		for h in claim.holders
+			h.##claimAt = undefined
+		claim.holders = []
+		claim.markers = null
 		claim.scheduled = no
 	finally
 		claim.running = no
@@ -381,6 +449,9 @@ export def claimCommit comp
 	let outer = claim.depth == 0
 	# a render that starts outside `claimDeferred` has a new time budget
 	claim.slice = global.performance.now! if outer and !claim.running
+	claimPatch! if outer
+	let mark = claim.holders.length
+	let done = no
 	claim.depth++
 	claim.holders.push(comp)
 	comp.__F |= $EL_RENDERING$
@@ -388,7 +459,99 @@ export def claimCommit comp
 		comp.render && comp.render!
 		comp.rendered!
 		comp.__F = (comp.__F | $EL_RENDERED$) & ~$EL_RENDERING$ & ~$EL_UNRENDERED$
+		done = yes
 	finally
 		claim.depth--
-	claimFinish! if outer
+		unless done
+			comp.__F &= ~$EL_RENDERING$
+			claimAbandon(mark)
+		if outer
+			try
+				claimFinish!
+			finally
+				claimUnpatch!
 	return comp
+
+# Writes with an effect also when the value does not change. While a claim
+# runs, a claimed element keeps the value that the server wrote: an iframe or
+# a video does not load again, and an image does not fire `load` again.
+const KEEP = [
+	['HTMLIFrameElement','src'], ['HTMLIFrameElement','srcdoc'], ['HTMLMediaElement','src']
+	['HTMLImageElement','src'], ['HTMLImageElement','srcset'], ['HTMLSourceElement','src']
+	['HTMLSourceElement','srcset'], ['HTMLEmbedElement','src'], ['HTMLObjectElement','data']
+	['HTMLLinkElement','href']
+]
+# Form control values: the claim keeps what the visitor typed or chose
+const INPUTS = [['HTMLInputElement','value'], ['HTMLInputElement','checked'], ['HTMLTextAreaElement','value'], ['HTMLSelectElement','value']]
+let patches = null
+
+# Whether the visitor changed the form control `el` after the page loaded.
+def isDirty el
+	let t = el.type
+	return el.checked !== el.defaultChecked if t == 'checkbox' or t == 'radio'
+	if el.localName == 'select'
+		for o in el.options
+			return yes if o.selected !== o.defaultSelected
+		return no
+	el.value !== el.defaultValue
+
+def keepAttribute name, set
+	return do(value)
+		return if this.##claimAt !== undefined and this.getAttribute(name) === String(value)
+		set.call(this,value)
+
+def keepInput set
+	return do(value)
+		if this.##claimAt !== undefined and isDirty(this)
+			claim.inputs.push(this) if claim.inputs.indexOf(this) == -1
+			return
+		set.call(this,value)
+
+# Replaces the setters of KEEP, INPUTS and `setAttribute` while a claim runs.
+def claimPatch
+	return if patches or !global.Element
+	patches = []
+	for [cls,prop] in KEEP.concat(INPUTS)
+		let proto = global[cls]..prototype
+		let desc = proto and Object.getOwnPropertyDescriptor(proto,prop)
+		continue unless desc and desc.set
+		patches.push([proto,prop,desc])
+		let set = INPUTS.find(do $1[0] == cls and $1[1] == prop) ? keepInput(desc.set) : keepAttribute(prop,desc.set)
+		Object.defineProperty(proto,prop,Object.assign({},desc,{set: set}))
+	let proto = global.Element.prototype
+	let setAttribute = proto.setAttribute
+	patches.push([proto,'setAttribute',Object.getOwnPropertyDescriptor(proto,'setAttribute')])
+	proto.setAttribute = do(name,value)
+		return if this.##claimAt !== undefined and this.getAttribute(name) === String(value)
+		setAttribute.call(this,name,value)
+	return
+
+def claimUnpatch
+	return unless patches
+	for [proto,prop,desc] in patches
+		Object.defineProperty(proto,prop,desc)
+	patches = null
+	return
+
+# Sends `input` (and `change` for checkboxes, radio buttons and selects) for
+# the controls that the visitor changed before the claim: a `bind` then takes
+# the value of the control.
+def claimReplayInputs
+	let list = claim.inputs
+	claim.inputs = []
+	for el in list
+		continue unless el.isConnected
+		el.dispatchEvent(new global.Event('input',bubbles: yes))
+		if el.type == 'checkbox' or el.type == 'radio' or el.localName == 'select'
+			el.dispatchEvent(new global.Event('change',bubbles: yes))
+	return
+
+# The static text `text` of a claimed element `el`: kept when equal.
+export def claimText el, text
+	let t = el.firstChild
+	let str = String(text)
+	unless (t and t.nodeType == 3 and !t.nextSibling and t.data == str) or (str == '' and !t)
+		claimNote('text',el,str,t)
+		el.textContent = str
+	el.##claimAt = null
+	return

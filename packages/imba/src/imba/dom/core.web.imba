@@ -3,7 +3,7 @@
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
 import {RenderContext,createRenderContext,renderer} from './context'
-import {claim,claimElementAt,claimChildren,claimMissed,claimInsert,claimBefore,claimPlace,claimNote} from './claim'
+import {claim,claimElementAt,claimChildren,claimHolderFor,claimMissed,claimInsert,claimBefore,claimPlace,claimNote,claimText} from './claim'
 
 const IEvent = window.Event
 const IUIEvent = window.UIEvent
@@ -267,7 +267,7 @@ extend class Node
 
 	def #placeChild item, f, prev
 		if claim.depth and prev === undefined and ##claimAt !== undefined
-			return claimPlace(self,item)
+			return claimPlace(claimHolderFor(self),item)
 
 		let type = typeof item
 
@@ -367,6 +367,9 @@ extend class Element
 
 	# inline in files or remove all together?
 	def text$ item
+		if claim.depth and ##claimAt !== undefined
+			claimText(self,item)
+			return this
 		self.textContent = item
 		this
 
@@ -454,16 +457,6 @@ def claimClasses el, flags, svg
 	claim.classChecks.push(el,flags,svg)
 	return
 
-# The static text of an adopted element: kept when equal.
-def claimText el, text
-	let t = el.firstChild
-	let str = String(text)
-	unless (t and t.nodeType == 3 and !t.nextSibling and t.data == str) or (str == '' and !t)
-		claimNote('text',el,str,t)
-		el.textContent = str
-	el.##claimAt = null
-	return
-
 # Takes the server element at the cursor of `holder`, or makes a new one.
 def claimElement holder, name, parent, flags, text, svg
 	let el = claimElementAt(holder,name)
@@ -482,7 +475,7 @@ def claimElement holder, name, parent, flags, text, svg
 # item, a tag that a method returns) is placed under.
 export def createElement name, parent, flags, text, style, place
 	if claim.depth
-		let holder = (parent or place)..#claimHolder
+		let holder = claimHolderFor(parent or place)
 		return claimElement(holder,name,parent,flags,text,no) if holder
 	makeElement(name,parent,flags,text)
 
@@ -562,7 +555,7 @@ extend class SVGSVGElement
 
 export def createSVGElement name, parent, flags, text, ctx, place
 	if claim.depth
-		let holder = (parent or place)..#claimHolder
+		let holder = claimHolderFor(parent or place)
 		return claimElement(holder,name,parent,flags,text,yes) if holder
 	makeSVGElement(name,parent,flags,text)
 
@@ -681,7 +674,7 @@ def claimComponent holder, name, parent, flags, text
 # Registry
 export def createComponent name, parent, flags, text, ctx, place
 	if claim.depth
-		let holder = (parent or place)..#claimHolder
+		let holder = claimHolderFor(parent or place)
 		if holder
 			let el = claimComponent(holder,name,parent,flags,text)
 			return el if el
@@ -737,7 +730,7 @@ def makeComponent name, parent, flags, text
 export def createDynamic value, parent, flags, text, style, place
 	if value == null or value == undefined
 		if claim.depth
-			let holder = (parent or place)..#claimHolder
+			let holder = claimHolderFor(parent or place)
 			return claimPlace(holder,null) if holder
 		return createComment('')
 	elif value isa Node

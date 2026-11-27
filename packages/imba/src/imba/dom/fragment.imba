@@ -1,6 +1,6 @@
 # imba$stdlib=1
 import {Text,createComment,createTextNode,createSlotStart,Comment,Node} from './core'
-import {claim,claimCursor,claimEndComment,claimPlace,claimParentOf,claimRemoveRange,claimMarker as claimMarkerFor} from './claim'
+import {claim,claimCursor,claimEndComment,claimHolderFor,claimPlace,claimParentOf,claimRemoveRange,claimMarker as claimMarkerFor} from './claim'
 import {RenderContext,createRenderContext} from './context'
 import {Flags} from './flags'
 
@@ -54,10 +54,12 @@ class VirtualFragment < Fragment
 		#end = claim.depth ? null : createComment('slot')
 
 		if parent
-			let holder = claim.depth and parent.#claimHolder
+			let holder = claim.depth and claimHolderFor(parent)
 			if holder
-				# its children follow: the cursor takes the end comment after them
+				# its children follow: the end comment is taken when the next
+				# node outside this fragment is made
 				(holder.##claimEnds ||= []).push(self)
+				#claimOwner = parent
 				#claimEndPending = yes
 			parent.#appendChild(self)
 
@@ -90,7 +92,7 @@ class VirtualFragment < Fragment
 					claimRemoveRange(holder,at,start)
 				holder.##claimAt = #end.nextSibling
 		elif !#isSlot and #claimHolder
-			#end = claimEndComment(#claimHolder,'slot')
+			#end = claimEndComment(claimHolderFor(self),'slot')
 		else
 			# not adopted: its nodes go before the cursor
 			#end = createComment('slot')
@@ -223,7 +225,7 @@ class VirtualFragment < Fragment
 
 	def #placeChild item, f, prev
 		if claim.depth and prev === undefined and #claimHolder
-			let node = claimPlace(#claimHolder,item)
+			let node = claimPlace(claimHolderFor(self),item)
 			childNodes.push(node)
 			return node
 
@@ -335,7 +337,7 @@ extend class Node
 		if claim.depth and ##claimAt !== undefined
 			# adoption: the content starts after the marker of this slot
 			let id = getAttribute('data-ssr')
-			let marker = id and claimMarkerFor(name == '__' ? id : "{id}.{name}")
+			let marker = id and claimMarkerFor((name == '__' ? id : "{id}.{name}"),self)
 			if marker
 				slot.##claimAt = marker.nextSibling
 				slot.#claimStart = marker
