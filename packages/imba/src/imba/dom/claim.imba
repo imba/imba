@@ -28,9 +28,6 @@ export const claim = {
 	dev: no
 	report: []
 	snapshots: []
-	# elements with more server classes than static classes, as
-	# [element, static classes, svg] in a flat list
-	classChecks: []
 	# components that an earlier `adopt` set up, claimed again by the render
 	# of their parent
 	islands: []
@@ -43,6 +40,9 @@ export const claim = {
 	markers: null
 	# form controls that the visitor changed before the claim
 	inputs: []
+	# the place of the reference element that the next creation call makes
+	# (see `getReference`)
+	refPlace: null
 }
 
 export def resetClaimStats
@@ -111,6 +111,24 @@ def claimSettle holder, node
 		frag.#end = claimEndComment(holder,'slot')
 		frag.#claimEndPending = no
 	return
+
+# The place that `getReference` gives to the getter of a reference element,
+# for a creation call without a parent or a place. Only one call takes it.
+export def claimRefPlace
+	let place = claim.refPlace
+	claim.refPlace = null
+	return place
+
+# Whether the class strings `a` and `b` have the same class names, in any
+# order and number. `_ssr_` does not count.
+export def sameClasses a, b
+	let x = String(a or '').split(/\s+/).filter(do $1 and $1 != '_ssr_')
+	let y = String(b or '').split(/\s+/).filter(do $1 and $1 != '_ssr_')
+	for name in x
+		return no if y.indexOf(name) == -1
+	for name in y
+		return no if x.indexOf(name) == -1
+	return yes
 
 # The node with the cursor for a node made under `node` (an element, a
 # fragment or a list), or null when `node` is not under adoption.
@@ -321,8 +339,6 @@ def sweep
 		h.##claimAt = undefined
 	return
 
-# Writes the static classes of the elements whose server classes have more
-# classes, when the first render did not write their dynamic flags.
 # Ends the cursors of the nodes from index `mark` of the holders, when the
 # render that started there failed: its server nodes stay as they are.
 def claimAbandon mark
@@ -343,24 +359,6 @@ def claimRelease comp
 		return no
 	return
 
-def checkClasses
-	let list = claim.classChecks
-	claim.classChecks = []
-	let i = 0
-	while i < list.length
-		let el = list[i]
-		let flags = list[i + 1]
-		let svg = list[i + 2]
-		i += 3
-		# flag$ sets flags$ext: then the class is what the render wants
-		continue if el.flags$ext !== undefined or !el.isConnected
-		claimNote('class',el,flags ? flags.trim! : '',el)
-		if flags
-			svg ? el.setAttribute('class',flags) : (el.className = flags)
-		else
-			el.removeAttribute('class')
-	return
-
 def devCheck
 	let list = claim.snapshots
 	claim.snapshots = []
@@ -372,35 +370,60 @@ def devCheck
 			seen[name] = yes
 			continue if name == 'data-ssr'
 			let before = attrs[name]
-			if name == 'class'
-				before = (before or '').replace(/(^|\s)_ssr_(\s|$)/,' ')
-				continue if before.split(/\s+/).filter(do $1).sort!.join(' ') == attr.value.split(/\s+/).filter(do $1).sort!.join(' ')
+			continue if name == 'class' and sameClasses(before,attr.value)
 			if before !== attr.value
 				claim.repaired++
 				claim.report.push(kind: (name == 'class' ? 'class' : 'attribute'), want: "{name}={attr.value}", got: before === undefined ? 'nothing' : "{name}={before}", path: pathOf(el))
 		for own name,value of attrs
 			continue if seen[name] or name == 'data-ssr'
-			continue if name == 'class' and value.trim! == '_ssr_'
+			continue if name == 'class' and sameClasses(value,'')
 			claim.repaired++
 			claim.report.push(kind: 'attribute', want: 'nothing', got: "{name}={value}", path: pathOf(el))
+	return
+
+# Mounts the components of `claim.mounts` whose first render ended, as a client
+# render mounts them when it inserts them. A component whose first render waits
+# for a later task mounts after that render. A component whose render threw
+# does not mount. A commit that does not render (`render?` is no, or the
+# component is suspended) sets $EL_UNRENDERED$: such a component mounts before
+# its first render, as in a client render.
+def claimMount
+	let mounts = claim.mounts
+	claim.mounts = []
+	for c in mounts
+		let f = c.__F
+		continue if !c.isConnected or (f & ($EL_MOUNTED$ | $EL_MOUNTING$))
+		if f & ($EL_RENDERED$ | $EL_UNRENDERED$ | $EL_SUSPENDED$)
+			c.connectedCallback!
+	return
+
+# Shows the server class of `comp` again while its first render waits for a
+# later task, so that the page does not change before that render.
+export def claimHold comp
+	let cls = comp.##ssrClass
+	return if cls === undefined
+	cls = (cls or '').split(' ').filter(do $1 and $1 != '_ssr_').join(' ')
+	return if sameClasses(cls,comp.getAttribute('class'))
+	comp.##held = yes
+	cls ? comp.setAttribute('class',cls) : comp.removeAttribute('class')
+	return
+
+# Writes the class that the client render gave `comp` before `claimHold`.
+def claimUnhold comp
+	comp.##held = no
+	comp.flag$(comp.flags$ext or '')
+	comp.removeAttribute('class') unless (comp.getAttribute('class') or '').trim!
 	return
 
 # Ends the adoption render that started last: sweeps, checks, mounts, and
 # plans the components that wait.
 export def claimFinish
 	sweep!
-	checkClasses! if claim.classChecks.length
 	devCheck! if claim.dev
 	for el in claim.islands
 		delete el.setup
 	claim.islands = []
-	let mounts = claim.mounts
-	claim.mounts = []
-	for c in mounts
-		let f = c.__F
-		# a suspended component mounts before its first render, as in a client render
-		if c.isConnected and (f & ($EL_RENDERED$ | $EL_SUSPENDED$)) and !(f & ($EL_MOUNTED$ | $EL_MOUNTING$))
-			c.connectedCallback!
+	claimMount!
 	claimReplayInputs! if claim.inputs.length
 	if claim.deferred.length
 		unless claim.scheduled
@@ -423,6 +446,7 @@ export def claimDeferred
 	try
 		while claim.deferred.length
 			if claimOverBudget!
+				claimMount! if claim.mounts.length
 				global.setTimeout(claimDeferred,0)
 				return
 			let c = claim.deferred.shift!
@@ -437,6 +461,8 @@ export def claimDeferred
 			catch e
 				# the server nodes of `c` stay; the next components go on
 				global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+		# a component whose commit did not render mounts now
+		claimMount! if claim.mounts.length
 		# nothing waits: the slots of components that did not render end here
 		for h in claim.holders
 			h.##claimAt = undefined
@@ -456,6 +482,8 @@ export def claimCommit comp
 	claimPatch! if outer
 	let mark = claim.holders.length
 	let done = no
+	claimUnhold(comp) if comp.##held
+	comp.##ssrClass = undefined
 	claim.depth++
 	claim.holders.push(comp)
 	comp.__F |= $EL_RENDERING$

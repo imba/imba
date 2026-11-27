@@ -3,7 +3,7 @@
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
 import {RenderContext,createRenderContext,renderer} from './context'
-import {claim,claimElementAt,claimChildren,claimHolderFor,claimMissed,claimInsert,claimBefore,claimPlace,claimNote,claimText} from './claim'
+import {claim,claimElementAt,claimChildren,claimHolderFor,claimMissed,claimInsert,claimBefore,claimPlace,claimNote,claimText,claimRefPlace,sameClasses} from './claim'
 
 const IEvent = window.Event
 const IUIEvent = window.UIEvent
@@ -441,20 +441,21 @@ extend class Element
 Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
 
-# Compares the classes of an adopted element with its static classes
-# `flags`, and writes `flags` when a static class is missing. More classes on
-# the server can come from dynamic flags, which the first render writes.
+# Gives an adopted element the class of a new element: its static classes
+# `flags`. The render and other code then add their classes as they do in a
+# client render. A static class that the server HTML does not have is a repair.
 def claimClasses el, flags, svg
 	let cur = el.getAttribute('class')
-	let want = flags ? flags.trim! : ''
-	return if cur === want or (!cur and !want)
+	return if sameClasses(cur,flags)
 	let have = cur ? cur.split(' ') : []
-	for token in want.split(' ')
-		if token and have.indexOf(token) == -1
-			claimNote('class',el,want,el)
-			svg ? el.setAttribute('class',flags) : (el.className = flags)
-			return
-	claim.classChecks.push(el,flags,svg)
+	for name in (flags or '').split(' ')
+		if name and have.indexOf(name) == -1
+			claimNote('class',el,flags.trim!,el)
+			break
+	if flags
+		svg ? el.setAttribute('class',flags) : (el.className = flags)
+	else
+		el.removeAttribute('class')
 	return
 
 # Takes the server element at the cursor of `holder`, or makes a new one.
@@ -471,11 +472,22 @@ def claimElement holder, name, parent, flags, text, svg
 		parent.#appendChild(el)
 	return el
 
+# Returns the element of the reference `name` (`<div$name>`) of `owner`.
+# `place` is the node that the render places the element under. During an
+# adoption, the getter of the reference takes the server element there.
+export def getReference owner, name, place
+	return owner[name] unless claim.depth
+	claim.refPlace = place
+	try
+		return owner[name]
+	finally
+		claim.refPlace = null
+
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
 export def createElement name, parent, flags, text, style, place
 	if claim.depth
-		let holder = claimHolderFor(parent or place)
+		let holder = claimHolderFor(parent or place or claimRefPlace!)
 		return claimElement(holder,name,parent,flags,text,no) if holder
 	makeElement(name,parent,flags,text)
 
@@ -555,7 +567,7 @@ extend class SVGSVGElement
 
 export def createSVGElement name, parent, flags, text, ctx, place
 	if claim.depth
-		let holder = claimHolderFor(parent or place)
+		let holder = claimHolderFor(parent or place or claimRefPlace!)
 		return claimElement(holder,name,parent,flags,text,yes) if holder
 	makeSVGElement(name,parent,flags,text)
 
@@ -664,17 +676,21 @@ def claimComponent holder, name, parent, flags, text
 	if text !== null
 		el.#getSlot('__').text$(text)
 
+	let ssr = el.getAttribute('class')
 	if flags or el.flags$ns
 		# writes the whole class, without `_ssr_`
 		el.flag$(flags or '')
-	elif el.className.indexOf('_ssr_') >= 0
-		el.classList.remove('_ssr_')
+	elif ssr !== null
+		# a new component without static classes has no class
+		el.removeAttribute('class')
+	# `claimHold` shows this class again if the first render waits for a later task
+	el.##ssrClass = ssr if ssr !== el.getAttribute('class')
 	return el
 
 # Registry
 export def createComponent name, parent, flags, text, ctx, place
 	if claim.depth
-		let holder = claimHolderFor(parent or place)
+		let holder = claimHolderFor(parent or place or claimRefPlace!)
 		if holder
 			let el = claimComponent(holder,name,parent,flags,text)
 			return el if el

@@ -1035,6 +1035,11 @@ getTagType('')
 getTagType('HTML')
 getTagType('SVG')
 
+# Returns the element of the reference `name` (`<div$name>`) of `owner`.
+# `place` is the node that the render places the element under.
+export def getReference owner, name, place
+	owner[name]
+
 export def createElement name, parent, flags, text
 	# struggling with this thing here
 	let el = doc.createElement(name)

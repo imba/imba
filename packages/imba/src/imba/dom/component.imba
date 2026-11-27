@@ -7,7 +7,7 @@ import {scheduler} from '../scheduler'
 
 import {renderer} from './context'
 import {emit} from '../utils'
-import {claim,claimCommit,claimOverBudget,claimFinish,claimInsert,claimBefore} from './claim'
+import {claim,claimCommit,claimHold,claimOverBudget,claimFinish,claimInsert,claimBefore} from './claim'
 
 # A page whose root element has `data-imba-adopt` keeps its server components
 # as they are until `adopt` takes them.
@@ -273,6 +273,7 @@ export class Component < HTMLElement
 		if claim.depth and ##claimAt !== undefined and !(__F & ($EL_RENDERED$ | $EL_SUSPENDED$)) and claimOverBudget!
 			# the task has used its budget: the server nodes stay as they are until a later task.
 			# A suspended component renders at `unsuspend`, so it does not wait for a task.
+			claimHold(self)
 			claim.deferred.push(self)
 			return
 		visit()
@@ -389,7 +390,11 @@ export class Component < HTMLElement
 	def disconnectedCallback
 		if __F & $EL_MOVING$
 			return
-		
+
+		# A component that did not mount does not unmount, for example a server
+		# element that an adoption removes before its init.
+		return unless __F & ($EL_MOUNTED$ | $EL_MOUNTING$)
+
 		# expensive-ish?
 		if renderer.moving.size
 			for el of renderer.moving

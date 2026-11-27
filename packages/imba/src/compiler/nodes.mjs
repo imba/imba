@@ -17923,19 +17923,20 @@ class Tag extends TagLike {
     // A tag that is created detached (an `if` branch, a keyed list item, a
     // tag that a method returns) also gets the node it is placed under.
     // The runtime uses it to adopt the server node at that place.
+    let place = null;
     if (
       params[1] == "null" &&
       !isSelf &&
       !isFragment &&
       !isSlot &&
-      !this.option("reference") &&
       !this.option("slotted")
     ) {
       if (!this._consumedBy) {
-        if (isReactive) params[5] = this.placeRef();
+        if (isReactive) place = this.placeRef();
       } else if (fragment && this.option("detached")) {
-        params[5] = fragment.tvar();
+        place = fragment.tvar();
       }
+      if (place && !this.option("reference")) params[5] = place;
     }
 
     var ctor = M(
@@ -17952,6 +17953,22 @@ class Tag extends TagLike {
       this.set({ ctor: ctor });
       // ctor = OP('=',OP('.',scope__.context,option(:reference)),LIT(ctor)).c()
       ctor = OP(".", this.scope__().context(), this.option("reference")).c();
+      // The render gives the node that the reference element is placed under.
+      // The getter of the reference makes the element; adoption of server
+      // HTML takes the server element at that place.
+      place = par != "null" ? par : place;
+      if (place && !STACK.tsc()) {
+        ctor =
+          "" +
+          this.runtime().getReference +
+          "(" +
+          this.scope__().context().c() +
+          ",'" +
+          helpers.toValidIdentifier(this.option("reference").c()) +
+          "'," +
+          place +
+          ")";
+      }
       ctor =
         "(" +
         this.tvar() +
