@@ -15905,7 +15905,14 @@ class TagHandler extends TagPart {
     super.visit(...arguments);
     STACK.use("events");
     // Replace with something better for debugging
-    if (this._name && CUSTOM_EVENTS[String(this._name)] && STACK.isWeb()) {
+    // A server render also gets the module of the event, so that the element
+    // gets the state that it has in the browser. On the server, the module
+    // sets up no listener of the browser.
+    if (
+      this._name &&
+      CUSTOM_EVENTS[String(this._name)] &&
+      (STACK.isWeb() || STACK.isNode())
+    ) {
       return STACK.use(CUSTOM_EVENTS[String(this._name)]);
     }
   }
