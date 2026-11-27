@@ -95,57 +95,12 @@ const INTERFACE_CLASSES = {}
 # The values of the IDL properties that no attribute shows, such as `checked` of an input.
 const STATE = Symbol('state')
 
-# The token list of an attribute, such as `relList` for the `rel` attribute.
-class AttributeTokenList
-	def constructor node, name
-		#node = node
-		#name = name
-
-	get value
-		#node.getAttribute(#name) ?? ''
-
-	set value value
-		#node.setAttribute(#name,String(value))
-
-	# HTML splits the tokens at ASCII whitespace only.
-	get #tokens
-		self.value.split(/[\t\n\f\r ]+/).filter(do(token) token)
-
-	get length
-		#tokens.length
-
-	def contains token
-		#tokens.indexOf(token) >= 0
-
-	def add ...tokens
-		let list = #tokens
-		for token in tokens
-			list.push(token) unless list.indexOf(token) >= 0
-		self.value = list.join(' ')
-		return
-
-	def remove ...tokens
-		self.value = #tokens.filter(do(token) tokens.indexOf(token) == -1).join(' ')
-		return
-
-	def toggle token, force
-		let next = force === undefined ? !contains(token) : !!force
-		next ? add(token) : remove(token)
-		return next
-
-	def toString
-		self.value
-
-# Gives the class names of the element `el` as one text.
+# Gives the text of the class attribute of the element `el`, as it was set.
 def classText el
-	let text = el[CLASS_TEXT]
-	el.##classList ? el.##classList.toString() : (text ? text.trim() : '')
+	el[CLASS_TEXT] or ''
 
 def setClassText el, text
-	if el.##classList
-		el.##classList.classes = text.split(' ')
-	else
-		el[CLASS_TEXT] = text
+	el[CLASS_TEXT] = text
 
 # Gives the text of the style attribute of the element `el`: the text that
 # setAttribute stored, then the declarations that code set on `style`.
@@ -205,6 +160,145 @@ def readAttribute el, name
 		return (text or HAS_OWN.call(attrs,'style')) ? text : null
 	HAS_OWN.call(attrs,name) ? attrs[name] : null
 
+const ASCII_WHITESPACE = /[\t\n\f\r ]/
+const ASCII_WHITESPACES = /[\t\n\f\r ]+/
+
+# Gives the tokens of the text in their order, each token one time.
+def parseTokens text
+	let tokens = []
+	for token in text.split(ASCII_WHITESPACES)
+		tokens.push(token) if token and tokens.indexOf(token) == -1
+	tokens
+
+def emptyTokenError method
+	new DOMException("Failed to execute '{method}' on 'DOMTokenList': The token provided must not be empty.",'SyntaxError')
+
+def spaceTokenError method, token
+	new DOMException("Failed to execute '{method}' on 'DOMTokenList': The token provided ('{token}') contains HTML space characters, which are not valid in tokens.",'InvalidCharacterError')
+
+# Gives the token as a string. An empty token or a token with ASCII
+# whitespace throws, as in the browser.
+def validToken method, token
+	token = String(token)
+	throw emptyTokenError(method) if token == ''
+	throw spaceTokenError(method,token) if ASCII_WHITESPACE.test(token)
+	token
+
+# The DOMTokenList of the attribute `name` of the element `el`, such as
+# `classList` for `class` and `relList` for `rel`. It has the rules of
+# Chromium: the tokens are the words of the attribute, in their order, each
+# word one time. A change writes the tokens again, with one space between
+# them.
+export class DOMTokenList
+	def constructor el, name
+		#el = el
+		#name = name
+		#text = ''
+		#tokens = []
+
+	# Gives the tokens. The list parses the attribute again only when its text changed.
+	get #list
+		let text = readAttribute(#el,#name) ?? ''
+		unless text === #text
+			#text = text
+			#tokens = parseTokens(text)
+		#tokens
+
+	def #write tokens
+		#text = tokens.join(' ')
+		#tokens = tokens
+		storeAttribute(#el,#name,#text)
+		return
+
+	get length
+		#list.length
+
+	get value
+		readAttribute(#el,#name) ?? ''
+
+	set value value
+		storeAttribute(#el,#name,String(value))
+
+	def item index
+		#list[index >>> 0] ?? null
+
+	def contains token
+		#list.indexOf(String(token)) >= 0
+
+	def add ...tokens
+		tokens = tokens.map(do(token) validToken('add',token))
+		let list = #list.slice!
+		for token in tokens
+			list.push(token) if list.indexOf(token) == -1
+		#write(list)
+		return
+
+	# On an element without the attribute, a remove changes nothing, as in Chromium.
+	def remove ...tokens
+		tokens = tokens.map(do(token) validToken('remove',token))
+		return if readAttribute(#el,#name) == null
+		#write(#list.filter(do(token) tokens.indexOf(token) == -1))
+		return
+
+	def toggle token, force
+		token = validToken('toggle',token)
+		let list = #list
+		if list.indexOf(token) >= 0
+			return yes if force !== undefined and force
+			#write(list.filter(do(item) item != token))
+			return no
+		return no if force !== undefined and !force
+		#write(list.concat([token]))
+		return yes
+
+	# The new token takes the place of the first of the two tokens, and the
+	# other one goes.
+	def replace token, newToken
+		token = String(token)
+		newToken = String(newToken)
+		throw emptyTokenError('replace') if token == '' or newToken == ''
+		for item in [token,newToken]
+			throw spaceTokenError('replace',item) if ASCII_WHITESPACE.test(item)
+		let list = #list
+		return no if list.indexOf(token) == -1
+		let next = []
+		let placed = no
+		for item in list
+			if item == token or item == newToken
+				next.push(newToken) unless placed
+				placed = yes
+			else
+				next.push(item)
+		#write(next)
+		return yes
+
+	# Only the browser knows the tokens that `rel`, `sandbox` and other
+	# attributes support, so for them the server DOM throws an error.
+	def supports token
+		if #name == 'class'
+			throw new TypeError("Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.")
+		throw new Error("The server DOM does not know the tokens that the attribute '{#name}' supports.")
+
+	def forEach callback, thisArg
+		for token, index in #list.slice!
+			callback.call(thisArg,token,index,self)
+		return
+
+	def entries
+		#list.slice!.entries!
+
+	def keys
+		#list.slice!.keys!
+
+	def values
+		#list.slice!.values!
+
+	def [Symbol.iterator]
+		#list.slice!.values!
+
+	def toString
+		self.value
+
 # Returns the property descriptor of the IDL property `name`.
 # `members` holds the types of the IDL properties of the interface, as in schema.mjs.
 def idlDescriptor name, members
@@ -228,7 +322,8 @@ def idlDescriptor name, members
 			let value = readAttribute(this,attr)
 			value == null ? (details[0] ?? empty) : String(value).toLowerCase!
 	elif kind == 't'
-		getter = do new AttributeTokenList(this,attr)
+		# Each read gives the same list, as in the browser.
+		getter = do (this.##tokenLists ||= {})[attr] ||= new DOMTokenList(this,attr)
 	elif kind == 'b'
 		getter = do readAttribute(this,attr) != null
 		setter = do(value) value ? storeAttribute(this,attr,'') : deleteAttribute(this,attr)
@@ -393,7 +488,7 @@ export class Document
 
 	get flags
 		# should be the html root
-		#flags ||= new Flags({classList: new DOMTokenList(self)})
+		#flags ||= new Flags({classList: new DOMTokenList(self,'class')})
 
 	get scripts
 		#scripts ||= []
@@ -463,41 +558,6 @@ export class Window
 
 # Code that Imba compiles for node reads `window` from here.
 export const window = new Window
-
-# could optimize by using a dictionary in addition to keys
-# where we cache the indexes?
-# export these as well?
-class DOMTokenList
-
-	def constructor dom, classes
-		this.classes = classes or []
-		this.dom = dom
-
-	def add flag
-		self.classes.push(flag) unless self.classes.indexOf(flag) >= 0
-		self
-
-	def remove flag
-		# TODO implement!
-		# self.classes.push(flag) unless self.classes.indexOf(flag) >= 0
-		let idx = self.classes.indexOf(flag)
-		if idx >= 0
-			self.classes.splice(idx,1)
-		self
-
-	def toggle flag
-		self.contains(flag) ? self.remove(flag) : self.add(flag)
-		self
-
-	def contains flag
-		self.classes.indexOf(flag) >= 0
-
-	def clone dom
-		new DOMTokenList(dom,self.classes.slice(0))
-
-	def toString
-		# beware of perf
-		self.classes.join(" ").trim()
 
 # Gives the CSS name of the style property `name`, as the browser does:
 # `backgroundImage` is `background-image`, `webkitLineClamp` is
@@ -1428,14 +1488,8 @@ export class Element < Node
 	get tagName
 		self.nodeName
 
-	# The class names are one string (CLASS_TEXT) until code reads classList.
-	# Then the DOMTokenList holds them.
 	get classList
-		unless ##classList
-			let text = self[CLASS_TEXT]
-			##classList = new DOMTokenList(self, text ? text.split(' ') : [])
-			self[CLASS_TEXT] = null
-		##classList
+		##classList ||= new DOMTokenList(self,'class')
 
 	get style
 		##style ||= new StyleDeclaration
@@ -1681,7 +1735,9 @@ export class Element < Node
 		let typ = #elementName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
-		let cls = classText(self)
+		# The spaces at the start and end of the class text have no meaning
+		# for the class names, so the HTML does not get them.
+		let cls = classText(self).trim!
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
