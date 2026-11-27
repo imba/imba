@@ -57,4 +57,14 @@ check "removeChild clears the parent" do
 	assert.equal String(list), '<ul></ul>'
 	assert.equal item.parentNode, null
 
+tag slot-box
+	def render
+		<self> <slot>
+
+check "a slot writes the same comment in each render" do
+	let first = String(<slot-box> <b> "x")
+	let second = String(<slot-box> <b> "x")
+	assert.equal first, second
+	assert.ok first.indexOf('<b>x</b><!--slot-->') >= 0, first
+
 process.exit(1) if failed

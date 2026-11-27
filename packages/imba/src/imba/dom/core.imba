@@ -471,7 +471,8 @@ export class Comment < Node
 		self.value = value
 
 	get outerHTML
-		"<!-- {escapeTextContent(self.value)} -->"
+		# Data with `-->` or `--!>` would end the comment early.
+		"<!--{String(self.value ?? '').replace(/--(!?>)/g,'- -$1')}-->"
 
 	def toString
 		if self.tag and self.tag.toNodeString
