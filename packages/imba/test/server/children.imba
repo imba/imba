@@ -67,4 +67,18 @@ check "a slot writes the same comment in each render" do
 	assert.equal first, second
 	assert.ok first.indexOf('<b>x</b><!--slot-->') >= 0, first
 
+tag frag-method
+	def part
+		<>
+			<b> "p1"
+			<i> "p2"
+
+	def render
+		<self>
+			<(part!)>
+			<u> "after"
+
+check "a fragment from a method renders in place" do
+	assert.equal String(<frag-method>), '<frag-method class="_ssr_"><b>p1</b><i>p2</i><!--slot--><u>after</u></frag-method>'
+
 process.exit(1) if failed

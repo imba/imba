@@ -1017,6 +1017,8 @@ export def createDynamic value, parent, flags, text
 	elif value isa Node
 		# check if node already exists somewhere else in dom
 		return value
+	elif value.#isRichElement
+		return value
 	elif typeof value == 'string' or (value and value.prototype isa Node)
 		return createComponent(value,parent,flags,text)
 
