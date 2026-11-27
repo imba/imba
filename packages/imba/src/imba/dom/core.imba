@@ -22,13 +22,6 @@ let asl = null
 
 export class Location < URL
 
-export class Window
-	get document
-		#document ||= new self.Document(self)
-
-	get location
-		self.document.location
-
 export def use_window
 	global.imba.uses_window = yes
 	yes
@@ -235,6 +228,18 @@ export const document = doc
 
 export def get_document
 	asl && asl..getStore! or doc
+
+# The window of the server DOM. Its document is the document of the current
+# render (see get_document).
+export class Window
+	get document
+		get_document!
+
+	get location
+		self.document.location
+
+# Code that Imba compiles for node reads `window` from here.
+export const window = new Window
 
 # could optimize by using a dictionary in addition to keys
 # where we cache the indexes?
@@ -1446,3 +1451,8 @@ for own key,typ of TYPES
 
 for own name,value of DOM_GLOBALS
 	global[name] ??= value
+
+# The node code of the Imba runtime reads `window` from the imba object
+# at `globalThis[Symbol.for('#imba')]`. In the browser it is the global `imba`.
+global.imba.window ??= window
+global.#imba ??= global.imba
