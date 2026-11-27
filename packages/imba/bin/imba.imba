@@ -275,6 +275,7 @@ def common cmd
 		.option("--writeBundlePathTo <url>", "Write bundle path to a file")
 
 common(cli.command('run [script]', { isDefault: true }).description('Imba'))
+	.option("--platform <platform>", "Platform for entry: node, or nodeweb for browser code on node","node")
 	.option("-i, --instances [count]", "Number of instances to start",fmt.i,1)
 	.option("--inspect", "Debug")
 	.option("--memlimit <bytes>", "Set the memory limit of the process")

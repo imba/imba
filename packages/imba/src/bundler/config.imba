@@ -177,6 +177,17 @@ export const defaultConfig = {
 			splitting: false
 		}
 
+		# Browser code that runs on node with the server DOM of Imba, for example
+		# a server render of the client. Packages are bundled; list the packages
+		# that must stay external in `external`.
+		nodeweb: {
+			extends: 'node'
+			format: 'esm'
+			platform: 'nodeweb'
+			splitting: false
+			external: ['!imba','!imba-monarch']
+		}
+
 		webworker: {
 			extends: 'base'
 			format: 'esm'
