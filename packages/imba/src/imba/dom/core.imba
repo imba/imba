@@ -29,6 +29,9 @@ export def use_window
 	global.imba.uses_window = yes
 	yes
 
+# The HTML parser drops a line feed that comes right after these start tags.
+const leadingNewlineElements = {pre: yes, textarea: yes, listing: yes}
+
 const voidElements = {
 	area: yes
 	base: yes
@@ -130,6 +133,8 @@ const escapeAttributeValue = do(val)
 		str = str.replace(/\&/g,"&amp;")
 	if str.indexOf('"') >= 0
 		str = str.replace(/\"/g,"&quot;")
+	if str.indexOf('\r') >= 0
+		str = str.replace(/\r/g,"&#13;")
 	return str
 
 # Text of a script or style element must not end the element early.
@@ -154,6 +159,9 @@ const escapeTextContent = do(val, nodeName)
 		str = str.replace(/\</g,"&lt;")
 	if str.indexOf('>') >= 0
 		str = str.replace(/\>/g,"&gt;")
+	# The HTML parser changes each carriage return to a line feed.
+	if str.indexOf('\r') >= 0
+		str = str.replace(/\r/g,"&#13;")
 	return str
 
 # could create a fake document
@@ -623,7 +631,9 @@ export class Element < Node
 		if voidElements[typ]
 			return "<{sel}>"
 		else
-			return "<{sel}>{self.innerHTML}</{typ}>"
+			let html = self.innerHTML
+			html = '\n' + html if html[0] == '\n' and leadingNewlineElements[typ]
+			return "<{sel}>{html}</{typ}>"
 
 	get firstChild
 		self.childNodes[0]
