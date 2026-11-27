@@ -270,8 +270,9 @@ export class Component < HTMLElement
 		self
 
 	def #afterVisit
-		if claim.depth and ##claimAt !== undefined and !(__F & $EL_RENDERED$) and claimOverBudget!
-			# the task has used its budget: the server nodes stay as they are until a later task
+		if claim.depth and ##claimAt !== undefined and !(__F & ($EL_RENDERED$ | $EL_SUSPENDED$)) and claimOverBudget!
+			# the task has used its budget: the server nodes stay as they are until a later task.
+			# A suspended component renders at `unsuspend`, so it does not wait for a task.
 			claim.deferred.push(self)
 			return
 		visit()

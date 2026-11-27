@@ -398,7 +398,8 @@ export def claimFinish
 	claim.mounts = []
 	for c in mounts
 		let f = c.__F
-		if c.isConnected and (f & $EL_RENDERED$) and !(f & ($EL_MOUNTED$ | $EL_MOUNTING$))
+		# a suspended component mounts before its first render, as in a client render
+		if c.isConnected and (f & ($EL_RENDERED$ | $EL_SUSPENDED$)) and !(f & ($EL_MOUNTED$ | $EL_MOUNTING$))
 			c.connectedCallback!
 	claimReplayInputs! if claim.inputs.length
 	if claim.deferred.length
