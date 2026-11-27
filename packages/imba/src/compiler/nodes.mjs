@@ -11326,7 +11326,13 @@ class PushAssign extends Assign {
   }
 
   js(o) {
-    return "" + this._left.c() + ".push(" + this._right.c() + ")";
+    return (
+      "" +
+      this._left.c() +
+      ".push(" +
+      this._right.c({ expression: true }) +
+      ")"
+    );
   }
 
   consume(node) {
@@ -16489,6 +16495,12 @@ class TagLike extends Node {
     if (node instanceof Variable) {
       this.option("assignToVar", node);
       return this;
+    }
+
+    // the result list of a loop whose body ends with this tag
+    if (node instanceof PushAssign) {
+      node.register(this);
+      return new PushAssign(node.op(), node._left, this);
     }
 
     if (node instanceof Assign) {
