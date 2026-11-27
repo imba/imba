@@ -1,0 +1,107 @@
+# Checks the server render in slices (renderStream in src/imba/dom/core.imba).
+# Run via `npm run test-server` (also part of CI).
+import assert from 'node:assert'
+import {renderStream,writeHTML} from '../../src/imba/dom/core'
+
+let failed = 0
+
+def check name, cb
+	try
+		await cb!
+		console.log "ok - {name}"
+	catch e
+		failed++
+		console.error "not ok - {name}"
+		console.error "    {e.message}"
+
+tag stream-card
+	<self>
+		<header> <slot name="head"> "head"
+		<div.body> <slot> "body"
+
+tag stream-row
+	prop n
+	<self>
+		<stream-card>
+			<b slot="head"> "row {n}"
+			"text {n}"
+			"more"
+
+tag stream-page
+	<self>
+		<h1> "Page"
+		<stream-card> <p> "first"
+		for n in [1,2,3]
+			<stream-row n=n>
+		"end"
+
+tag stream-inner
+	<self> <b> "inner"
+
+tag stream-copy
+	<self>
+		<div.copy innerHTML=String(<stream-inner>)>
+
+const quick = do Promise.resolve!
+
+# Renders in slices of 0 ms: each component renders in a slice of its own.
+def stream create, write = null, adoptable = no
+	let chunks = []
+	write ||= do(chunk) chunks.push(chunk)
+	await renderStream(create, write, budget: 0, pause: quick, adoptable: adoptable)
+	chunks
+
+# Resolves after a timer, like a socket that is full for a moment.
+def drain state
+	new Promise do(resolve)
+		global.setTimeout(&,1) do
+			state.pending = no
+			resolve!
+
+def main
+	await check "a render in slices writes the HTML of a render at once, with the adoption numbers in document order" do
+		let once = writeHTML(<stream-page>, adoptable: yes).html
+		let chunks = await stream((do <stream-page>), null, yes)
+		assert.ok chunks.length > 4, "{chunks.length} chunks"
+		assert.equal chunks.join(''), once
+		let ids = once.match(/data-ssr="\d+"/g).map(do(m) m.slice(10,-1))
+		assert.deepEqual ids, ['1','2','3','4']
+
+	await check "the adoption marks of a render in slices stay in its slices" do
+		let between = null
+		let pause = do
+			between ??= String(<stream-page>)
+			Promise.resolve!
+		let chunks = []
+		await renderStream((do <stream-page>), (do(chunk) chunks.push(chunk)), budget: 0, pause: pause, adoptable: yes)
+		assert.ok chunks.join('').indexOf(' data-ssr="') > 0
+		assert.equal between.indexOf('data-ssr'), -1, between
+		let after = String(<stream-page>)
+		assert.equal after.indexOf('data-ssr'), -1, after
+
+	await check "a render in slices waits for the promise that write returns" do
+		let once = String(<stream-page>)
+		let chunks = []
+		let state = {pending: no, overlaps: 0}
+		let write = do(chunk)
+			state.overlaps++ if state.pending
+			state.pending = yes
+			chunks.push(chunk)
+			drain(state)
+		await stream((do <stream-page>), write)
+		assert.ok chunks.length > 4, "{chunks.length} chunks"
+		assert.equal state.overlaps, 0
+		assert.equal chunks.join(''), once
+
+	await check "a String call in a render during a slice writes the rendered component" do
+		let once = String(<stream-copy>)
+		assert.ok once.indexOf('<b>inner</b>') > 0, once
+		let chunks = await stream(do <stream-copy>)
+		assert.equal chunks.join(''), once
+
+	await check "renderStream does not render an html element" do
+		await assert.rejects(stream(do <html> <body> "x"), /renderStream does not support an <html> element/)
+
+	process.exit(1) if failed
+
+main!

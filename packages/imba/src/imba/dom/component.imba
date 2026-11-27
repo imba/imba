@@ -1,6 +1,6 @@
 # imba$stdlib=1
 
-$node$ import {Node,HTMLElement,CUSTOM_TYPES} from './core'
+$node$ import {Node,HTMLElement,CUSTOM_TYPES,serverSlice} from './core'
 
 import {createLiveFragment,createSlot} from './fragment'
 import {scheduler} from '../scheduler'
@@ -210,6 +210,12 @@ export class Component < HTMLElement
 	# Wrapper for rendering. Default implementation
 	def commit\any
 		unless render?
+			__F |= $EL_UNRENDERED$
+			return self
+		# In a server render in slices (renderStream), the component renders in
+		# a later slice when the slice is past its deadline.
+		if $node$ and serverSlice.active and serverSlice.current !== self and global.performance.now! > serverSlice.deadline
+			serverSlice.deferred.add(self)
 			__F |= $EL_UNRENDERED$
 			return self
 		if !(__F & $EL_RENDERED$) and ##claimAt !== undefined

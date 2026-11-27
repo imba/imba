@@ -322,6 +322,22 @@ const contextHandler =
 # Collects the HTML that the #writeHTML methods of the nodes append to `html`.
 export class HTMLWriter
 	html = ''
+	# The last ` data-ssr` number, and the number of open elements.
+	# The number starts again for each element at depth 0.
+	ids = 0
+	depth = 0
+	# renderStream sets `deferred` to the components that render later. The
+	# writer stops at the first one (`stop`), and `frames` keeps the open
+	# nodes around it, innermost first, to go on from (see writeChildren).
+	deferred = null
+	stop = null
+	frames = null
+
+# The server render slice that runs now (renderStream). During a slice,
+# Component#commit leaves a component unrendered when the slice is past its
+# deadline, and adds the component to `deferred`. `current` is the component
+# that renderStream renders now: it does not wait.
+export const serverSlice = {active: no, deadline: 0, deferred: null, current: null}
 
 export class Node
 
@@ -489,11 +505,8 @@ export class Text < Node
 	def #writeHTML out, parentName
 		out.html += escapeTextContent(self.textContent,parentName)
 
-# The last ` data-ssr` number in the current serialization, and the number of
-# elements that are open in it (the number starts again at depth 0).
-let adoptIds = 0
-let adoptDepth = 0
-# Yes while `writeHTML` writes HTML with the adoption marks.
+# Yes while `writeHTML` or a slice of `renderStream` writes HTML with the
+# adoption marks.
 let adoptMarks = no
 
 export class Comment < Node
@@ -545,14 +558,56 @@ export def writeHTML node, o = {}
 	finally
 		adoptMarks = outside
 
-# Appends the children of `el` to `out.html` as HTML that the browser can
-# adopt: a Text node that follows another Text node, or that is empty, gets
+# Renders a component that renderStream deferred, before a writer writes it.
+def renderDeferred comp
+	serverSlice.deferred.delete(comp)
+	let prev = serverSlice.current
+	serverSlice.current = comp
+	comp.commit!
+	serverSlice.current = prev
+	return
+
+# Appends the children of `el` from index `from` to `out.html`. With adoption
+# markers, a Text node that follows another Text node, or that is empty, gets
 # `<!--|-->` first, so the browser parser keeps one node for each.
-def writeAdoptableChildren el, out
+# When the writer stops in a child (renderStream), this adds the place after
+# that child to `out.frames`.
+def writeChildren el, out, from
 	let name = el.nodeName
-	let textBefore = no
+	let nodes = el.childNodes
+	let len = nodes.length
+	let i = from
 	let write
-	for item in el.childNodes
+	# the browser reads the content of these elements as text: no marks
+	unless adoptMarks and !textOnlyElements[name]
+		# Adjacent text children are escaped as one string:
+		# in a script or a style, each of them can hold a part of an end tag.
+		let text = ""
+		while i < len
+			let item = nodes[i++]
+			if typeof item == 'string'
+				text += item
+			elif item isa Number
+				text += "" + item
+			elif item isa Text
+				text += item.textContent
+			elif item
+				if text
+					out.html += escapeTextContent(text,name)
+					text = ""
+				if write = item.#writeHTML
+					write.call(item,out,name)
+					if out.stop
+						out.frames.push({node: el, next: i, depth: out.depth, end: ''})
+						return
+				else
+					out.html += item.outerHTML
+		out.html += escapeTextContent(text,name) if text
+		return
+
+	let textBefore = no
+	while i < len
+		let item = nodes[i++]
 		let str = null
 		if typeof item == 'string'
 			str = item
@@ -572,6 +627,9 @@ def writeAdoptableChildren el, out
 			textBefore = no
 			if write = item.#writeHTML
 				write.call(item,out,name)
+				if out.stop
+					out.frames.push({node: el, next: i, depth: out.depth, end: ''})
+					return
 			else
 				out.html += item.outerHTML
 	return
@@ -703,6 +761,14 @@ export class Element < Node
 		out.html
 
 	def #writeHTML out, parentName
+		let later = serverSlice.deferred
+		if later and later.has(self)
+			if out.deferred === later
+				# renderStream renders this component, then goes on from here
+				out.stop = self
+				return
+			# another writer (a String call in a render) needs the content now
+			renderDeferred(self)
 		self.#writeElement(out)
 
 	# Appends the HTML of the children to `out.html`.
@@ -711,38 +777,11 @@ export class Element < Node
 			out.html += #innerHTML
 			return
 
-		let name = self.nodeName
-
 		if self.textContent != undefined
-			out.html += escapeTextContent(self.textContent,name)
+			out.html += escapeTextContent(self.textContent,self.nodeName)
 			return
 
-		# the browser reads the content of these elements as text: no marks
-		if adoptMarks and !textOnlyElements[name]
-			writeAdoptableChildren(self,out)
-			return
-
-		# Adjacent text children are escaped as one string:
-		# in a script or a style, each of them can hold a part of an end tag.
-		let text = ""
-		let write
-		for item in self.childNodes
-			if typeof item == 'string'
-				text += item
-			elif item isa Number
-				text += "" + item
-			elif item isa Text
-				text += item.textContent
-			elif item
-				if text
-					out.html += escapeTextContent(text,name)
-					text = ""
-				if write = item.#writeHTML
-					write.call(item,out,name)
-				else
-					out.html += item.outerHTML
-		out.html += escapeTextContent(text,name) if text
-		return
+		writeChildren(self,out,0)
 
 	# Appends the HTML of the element and its children to `out.html`.
 	def #writeElement out
@@ -758,11 +797,11 @@ export class Element < Node
 		let adoptable = adoptMarks
 		#adoptId = null
 		if adoptable
-			adoptIds = 0 if adoptDepth == 0
+			out.ids = 0 if out.depth == 0
 			if self.__slots
 				for own name,slot of self.__slots
 					if slot and slot.parentNode
-						#adoptId = ++adoptIds
+						#adoptId = ++out.ids
 						break
 
 		if nativeType
@@ -797,14 +836,16 @@ export class Element < Node
 		return if voidElements[typ]
 
 		let start = out.html.length
-		adoptDepth++
-		try
-			self.#writeInner(out)
-		finally
-			adoptDepth--
+		out.depth++
+		self.#writeInner(out)
+		out.depth--
 		# the HTML parser drops a line feed right after the start tag
 		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
 			out.html = out.html.slice(0,start) + '\n' + out.html.slice(start)
+		if out.stop
+			# renderStream writes the end tag when it goes on after the stop
+			out.frames[out.frames.length - 1].end = '</' + typ + '>'
+			return
 		out.html += '</' + typ + '>'
 		return
 
@@ -927,13 +968,15 @@ export class HTMLHtmlElement < HTMLElement
 	get scripts
 		#scripts ||= []
 
-	get outerHTML
+	def #writeHTML out, parentName
+		# The scripts and styles go into the head when all of the page is written.
+		throw new Error('renderStream does not support an <html> element') if out.deferred
 		# watch for assets that are collected etc
 		let prev = HtmlContext
 		HtmlContext = self
-		let out = new HTMLWriter
+		let start = out.html.length
 		self.#writeElement(out)
-		let html = out.html
+		let html = out.html.slice(start)
 		# automatically include stylesheets?
 		# add data-hmr yes or inject hmr script if hmr?
 		let sheets = new Set
@@ -979,10 +1022,8 @@ export class HTMLHtmlElement < HTMLElement
 			pos = html.indexOf('<body>') if pos == -1
 			pos = 0 if pos == -1
 			html = html.slice(0,pos) + '\n' + inject.join('\n') + '\n' + html.slice(pos)
-		return "<!DOCTYPE html>" + html
-
-	def #writeHTML out, parentName
-		out.html += self.outerHTML
+		out.html = out.html.slice(0,start) + "<!DOCTYPE html>" + html
+		return
 
 export class HTMLSelectElement < HTMLElement
 export class HTMLInputElement < HTMLElement
@@ -1229,6 +1270,101 @@ export def defineTag name, klass, options = {}
 		proto.flags$ns = ids.trim! + ' '
 
 	return klass
+
+###
+Renders the node that `create` returns in slices of `o.budget` ms (default 5),
+and calls `write` with its HTML in document order. A component that would
+render after the end of a slice renders in a later slice. Between two slices
+this awaits `o.pause` (default: setImmediate), so that other work on the event
+loop can run. When `write` returns a promise (for example to wait for a
+socket), the next slice waits for it. With `adoptable: yes`, the HTML has the
+adoption marks, as in `writeHTML`. The chunks together are the HTML that
+`writeHTML` gives with the same option, when no render uses state that a later
+render changes. Returns {slices, longest, first, total} in ms.
+###
+export def renderStream create, write, o = {}
+	let budget = o.budget ?? 5
+	let pause = o.pause or do new Promise(do(resolve) global.setImmediate(resolve))
+	# Other renders can run between two slices. Each slice sets the adoption
+	# marks of this render, and at its end sets the value from before again.
+	let adoptable = !!o.adoptable
+	let outside = no
+	let deferred = new Set
+	let out = new HTMLWriter
+	out.deferred = deferred
+	out.frames = []
+	let t0 = global.performance.now!
+	let sliceStart = t0
+	let deadline = 0
+	let inSlice = no
+	let slices = 1
+	let longest = 0
+	let first = null
+
+	let startSlice = do
+		sliceStart = global.performance.now!
+		deadline = sliceStart + budget
+		outside = adoptMarks
+		adoptMarks = adoptable
+		serverSlice.active = inSlice = yes
+		serverSlice.deadline = deadline
+		serverSlice.deferred = deferred
+
+	let endSlice = do
+		return unless inSlice
+		serverSlice.active = inSlice = no
+		serverSlice.deferred = null
+		adoptMarks = outside
+		longest = Math.max(longest, global.performance.now! - sliceStart)
+
+	# A promise from `write` that the next slice waits for.
+	let waiting = null
+	let send = do
+		return unless out.html
+		first ??= global.performance.now! - t0
+		let res = write(out.html)
+		out.html = ''
+		waiting = res if res and res.then
+
+	startSlice!
+	try
+		let root = create!
+		root.#writeHTML(out,null)
+		while out.stop
+			let comp = out.stop
+			out.stop = null
+			send!
+			if waiting or global.performance.now! > deadline
+				endSlice!
+				await (waiting or pause!)
+				waiting = null
+				slices++
+				startSlice!
+			renderDeferred(comp) if deferred.has(comp)
+			# the open nodes around the component, innermost first
+			let frames = out.frames
+			out.frames = []
+			let at = frames[0]
+			out.depth = at ? at.depth : 0
+			comp.#writeHTML(out,at ? at.node.nodeName : null)
+			let k = 0
+			while k < frames.length and !out.stop
+				let frame = frames[k++]
+				out.depth = frame.depth
+				writeChildren(frame.node,out,frame.next)
+				if out.stop
+					# the writer stopped in this node: its end tag waits too
+					out.frames[out.frames.length - 1].end = frame.end
+				else
+					out.html += frame.end
+			out.frames = out.frames.concat(frames.slice(k)) if out.stop
+		send!
+		if waiting
+			endSlice!
+			await waiting
+	finally
+		endSlice!
+	return {slices: slices, longest: longest, first: first, total: global.performance.now! - t0}
 
 global.#dom = {
 	Location: Location
