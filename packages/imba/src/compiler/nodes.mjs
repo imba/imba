@@ -110,6 +110,7 @@ class InternalName {
 var TAG_NAMES = constants.TAG_NAMES;
 var TAG_GLOBAL_ATTRIBUTES = constants.TAG_GLOBAL_ATTRIBUTES;
 var domAttribute = constants.domAttribute;
+var dynamicDomAttribute = constants.dynamicDomAttribute;
 
 var TAG_TYPES = {};
 var TAG_ATTRS = {};
@@ -15438,24 +15439,29 @@ class TagAttr extends TagPart {
           ("" + op + (this._autovalue ? "true" : val))
         );
       } else if (dom) {
-        let name = "'" + dom.attr + "'";
-        // The helper calls a setter that a tag extension defines with the
-        // template name. The helper gets that name when it is not `name`.
-        let prop = toJSIdentifier(key);
-        let ext = prop == dom.attr ? "" : ",'" + prop + "'";
-        if (dom.type == "b" || dom.type == "h") {
-          val = this._autovalue ? "true" : val;
-          return "" + tref + ".attrBool$(" + name + "," + val + ext + ")";
-        } else if (dom.type == "k") {
-          val = this._autovalue ? "true" : val;
-          let words = "'" + dom.details[0] + "','" + dom.details[1] + "'";
-          return (
-            "" + tref + ".attrKeyword$(" + name + "," + val + "," + words + ext + ")"
-          );
-        } else {
-          val = this._autovalue ? "''" : val;
-          return "" + tref + ".attr$(" + name + "," + val + ext + ")";
-        }
+        return this.attributeJS(tref, dom, key, val);
+      }
+    } else if (
+      !this._ns &&
+      !this._asset &&
+      !this._chain.length &&
+      this._tag.hasDynamicTagName() &&
+      !this._tag.isSVG() &&
+      key != "value" &&
+      !/^(aria|data)-/.test(key)
+    ) {
+      // The element of a dynamic tag is known only when the code runs. The compiled
+      // code tests the DOM interfaces of the element, so that a name of the table
+      // sets the content attribute, as on a native element. `value` is a property,
+      // as a form control of a static tag writes `richValue`. propertyJS writes the
+      // aria- and data- names as attributes.
+      let dom = dynamicDomAttribute(key);
+      if (dom) {
+        return (
+          "(" + tref + ".implements$('" + dom.interfaces.join(" ") + "')?" +
+          this.attributeJS(tref, dom, key, val) + ":" +
+          this.propertyJS(tref, key, val, op) + ")"
+        );
       }
     }
 
@@ -15497,7 +15503,38 @@ class TagAttr extends TagPart {
       return (
         "" + tref + ".css$var(" + AST.cary(pars, { as: "js" }).join(",") + ")"
       );
-    } else if (
+    } else {
+      return this.propertyJS(tref, key, val, op);
+    }
+  }
+
+  // Returns the JS that sets the content attribute that `dom` (a result of
+  // domAttribute) gives. The helper calls a setter that a tag extension defines
+  // with the template name `key`. The helper gets that name when it is not the
+  // attribute name.
+  attributeJS(tref, dom, key, val) {
+    let name = "'" + dom.attr + "'";
+    let prop = toJSIdentifier(key);
+    let ext = prop == dom.attr ? "" : ",'" + prop + "'";
+    if (dom.type == "b" || dom.type == "h") {
+      val = this._autovalue ? "true" : val;
+      return "" + tref + ".attrBool$(" + name + "," + val + ext + ")";
+    } else if (dom.type == "k") {
+      val = this._autovalue ? "true" : val;
+      let words = "'" + dom.details[0] + "','" + dom.details[1] + "'";
+      return (
+        "" + tref + ".attrKeyword$(" + name + "," + val + "," + words + ext + ")"
+      );
+    } else {
+      val = this._autovalue ? "''" : val;
+      return "" + tref + ".attr$(" + name + "," + val + ext + ")";
+    }
+  }
+
+  // Returns the JS that writes the template attribute `key` as a property, or as
+  // an attribute for a name that is an attribute on each element.
+  propertyJS(tref, key, val, op) {
+    if (
       key.indexOf("aria-") == 0 ||
       (this._tag && this._tag.isSVG()) ||
       key == "for" ||
