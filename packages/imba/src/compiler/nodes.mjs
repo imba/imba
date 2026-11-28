@@ -5538,7 +5538,7 @@ class Root extends Code {
       let scope = use._lookupScope;
       let variable = null;
       while (scope) {
-        if (scope._varmap.hasOwnProperty(name)) {
+        if (name in scope._varmap) {
           variable = scope._varmap[name];
           break;
         }
@@ -13768,9 +13768,10 @@ class If extends ControlFlow {
       return false;
     }
 
-    let taken = up._unwrappedNames || (up._unwrappedNames = {});
+    // The keys are variable names, so the map has no prototype.
+    let taken = up._unwrappedNames || (up._unwrappedNames = Object.create(null));
     for (let name of names) {
-      if (taken[name] || (up._varmap && up._varmap.hasOwnProperty(name))) {
+      if (taken[name] || (up._varmap && name in up._varmap)) {
         return true;
       }
     }
@@ -20608,7 +20609,9 @@ class Scope {
     this._closure = this;
     this._virtual = false;
     this._counter = 0;
-    this._varmap = {};
+    // The keys are variable names, so the map has no prototype: a name such
+    // as `hasOwnProperty` or `__proto__` is a key as other names are.
+    this._varmap = Object.create(null);
     this._ampermap = {};
     this._counters = {};
     this._varpool = [];
@@ -20852,7 +20855,7 @@ class Scope {
     name = AST.sym(name);
 
     // also look at outer scopes if this is not closed?
-    var existing = this._varmap.hasOwnProperty(name) && this._varmap[name];
+    var existing = name in this._varmap && this._varmap[name];
 
     if (existing) {
       if (decl && existing.type() != "global") {
@@ -20959,7 +20962,7 @@ class Scope {
     this._lookups || (this._lookups = {});
     var ret = null;
     name = AST.sym(name);
-    if (this._varmap.hasOwnProperty(name)) {
+    if (name in this._varmap) {
       ret = this._varmap[name];
     } else {
       ret = this._parent && this._parent.lookup(name);
@@ -21243,7 +21246,7 @@ class RootScope extends Scope {
 
   lookup(name) {
     name = AST.sym(name);
-    if (this._varmap.hasOwnProperty(name)) {
+    if (name in this._varmap) {
       return this._varmap[name];
     }
   }
@@ -21430,7 +21433,7 @@ class IsolatedFunctionScope extends FunctionScope {
     this._lookups || (this._lookups = {});
     var ret = null;
     name = AST.sym(name);
-    if (this._varmap.hasOwnProperty(name)) {
+    if (name in this._varmap) {
       ret = this._varmap[name];
     } else {
       ret = this.parent() && this.parent().lookup(name);
