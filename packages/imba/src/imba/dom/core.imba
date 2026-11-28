@@ -555,9 +555,10 @@ export class Document
 	get nodeName
 		'#document'
 
+	# The flags of an html element, as in the browser. The server document has
+	# no element tree, so it keeps an html element only for its flags.
 	get flags
-		# should be the html root
-		#flags ||= new Flags({classList: new DOMTokenList(self,'class')})
+		(#root ||= self.createElement('html')).flags
 
 	get scripts
 		#scripts ||= []
