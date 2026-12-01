@@ -1,5 +1,9 @@
 const puppy = global.puppy
 
+# The nodes of the page body before the tests run, such as the HTML of a
+# server page. The cleanup after a top-level `describe` keeps them.
+const pageNodes = new Set($web$ ? document.body..childNodes : null)
+
 const KeyMap = {
 	ctrl: 'Control'
 	shift: 'Shift'
@@ -388,7 +392,8 @@ global class SpecGroup < SpecComponent
 
 	def cleanup
 		if $web$
-			document.body.innerHTML = ''
+			for node in Array.from(document.body.childNodes)
+				node.remove! unless pageNodes.has(node)
 		await imba.commit!
 
 global class SpecExample < SpecComponent
