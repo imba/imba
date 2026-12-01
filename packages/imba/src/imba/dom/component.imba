@@ -17,6 +17,40 @@ def isAdoptPage
 		adoptPage = !!global.document..documentElement..hasAttribute('data-imba-adopt')
 	adoptPage
 
+# The events whose target a development build checks: the handlers of a
+# server component do not run before an `adopt` call takes the component.
+const SERVER_EVENTS = ['click','keydown','input']
+let serverWatch = no
+let gateWarned = no
+
+# Development builds only: checks the target of each event in `SERVER_EVENTS`
+# with `checkServerEvent`, while the page has server components.
+def watchServerEvents
+	return if serverWatch
+	serverWatch = yes
+	for type in SERVER_EVENTS
+		global.window.addEventListener(type,checkServerEvent,{capture: yes, passive: yes})
+	return
+
+# Warns one time when the target of the event `e` is in a server component
+# that no `adopt` call took, and no adoption waits.
+def checkServerEvent e
+	let t = e.target
+	let el = t and t.closest ? t.closest('._ssr_') : null
+	return if !el or claim.deferred..length
+	for type in SERVER_EVENTS
+		global.window.removeEventListener(type,checkServerEvent,{capture: yes})
+	console.warn("Imba: a {e.type} event reached the server component <{el.localName}>, which no adopt call took. Its event handlers do not run before adopt of imba/adopt takes it.",el)
+	return
+
+# Development builds only: warns one time when the hydrator renders the server
+# component `item` again on a page that loads `imba/adopt`.
+def warnNoGate item
+	return if gateWarned or !claim.commit or !item.classList.contains('_ssr_')
+	gateWarned = yes
+	console.warn("Imba: the server component <{item.localName}> renders again and loses its server content, because the <html> element has no data-imba-adopt attribute. Add the attribute to the server HTML, so that adopt of imba/adopt takes the server components.",item)
+	return
+
 export const hydrator = new class
 	items = []
 	current = null
@@ -28,6 +62,7 @@ export const hydrator = new class
 
 		while item = items.shift!
 			continue if !item.isConnected or item.hydrated?
+			warnNoGate(item) if $dev$
 			# Mark as inited to stop connectedCallback from early exit
 			let prev = current
 			current = item
@@ -40,7 +75,9 @@ export const hydrator = new class
 		return
 
 	def queue item
-		return if isAdoptPage! and item.classList.contains('_ssr_')
+		if isAdoptPage! and item.classList.contains('_ssr_')
+			watchServerEvents! if $dev$
+			return
 		# let len = items.push(item)
 		let len = items.length
 		let idx = 0
