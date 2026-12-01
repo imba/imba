@@ -251,6 +251,26 @@ imba.mount <app-root>                  # mounts to document.body
 imba.mount <app-root>, document.getElementById('app')   # specific target
 ```
 
+## Server Rendering and Adoption
+
+The server renders a tag to HTML, and the browser adopts that HTML: the first browser render takes the server nodes instead of making new nodes. Guide: `apps/imba.io/content/docs/server-rendering.md`.
+
+```imba
+# server: the adoption marks are in the HTML only with `adoptable: yes`
+let {html} = imba.writeHTML(<app-root data=data>, adoptable: yes)
+# write `<html data-imba-adopt>`, the HTML, and the data as JSON into the page
+
+# browser
+import {adopt} from 'imba/adopt'
+adopt(document.querySelector('app-root'), props: {data: data}, done: do(r) console.log(r.repaired))
+```
+
+- Only the `adoptable` option of `writeHTML` writes the adoption marks. `String(node)` does not write them, and `global.imba.adoptable` has no effect.
+- `<html data-imba-adopt>` is required (Imba reads only its presence). Without it, the hydrator renders each server component again with no props and removes its server content.
+- Give `adopt` the same data as the server render, as `props`. Component state starts from its defaults in the browser, so the server render must use the same defaults.
+- `done` gets `{claimed, created, repaired, report}` (counts since the call; `report` only with `dev: yes`). With `budget`, child components render in later tasks, and `done` runs after the last one.
+- `String(<style src='./app.imba'>)` and `String(<script type='module' src='./client.imba'>)` on the server give the elements with the URLs of the build.
+
 ## Teleport & Global
 
 Render children into a different DOM location:
