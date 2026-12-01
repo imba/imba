@@ -4,7 +4,7 @@ import fs from 'fs'
 import * as compiler from '../dist/compiler.cjs'
 import http from 'http'
 import * as esbuild from 'esbuild'
-import {renderServerPage} from './render-server-page.mjs'
+import {renderServerPage,imbaPlugin} from './render-server-page.mjs'
 
 const helpers = compiler.helpers
 
@@ -19,7 +19,8 @@ const args = [
 	'--disable-renderer-backgrounding',
 	'--full-memory-crash-report',
 	'--disable-dev-shm-usage',
-	'--single-process'
+	'--single-process',
+	'--mute-audio'
 ]
 
 let browser = null
@@ -246,6 +247,26 @@ def escapeAttribute value
 def scriptJSON value
 	JSON.stringify(value).replace(/</g,'\\u003c')
 
+# The runtime for the pages with a line `# DEV`: the entry `file` of a
+# runtime, compiled with the mode 'development'. The bundler gives the same
+# compiler option to all files when `imba -d` runs it. Only a runtime of this
+# mode has the code of the `$dev$` blocks of Imba.
+def devRuntime file
+	let res = await esbuild.build(
+		entryPoints: [path.resolve(__dirname,file)]
+		bundle: yes
+		write: no
+		format: 'esm'
+		platform: 'browser'
+		resolveExtensions: ['.web.imba','.imba','.mjs','.js','.cjs','.json']
+		nodePaths: [path.resolve(__dirname,'..','polyfills')]
+		# the value in the runtimes that the bundler makes without `-p`
+		define: {'globalThis.DEBUG_IMBA': 'true'}
+		plugins: [imbaPlugin(path.resolve(__dirname,'..'),compiler,{platform: 'browser', mode: 'development'})]
+		logLevel: 'silent'
+	)
+	return res.outputFiles[0].text
+
 def serve
 	let statics = {}
 
@@ -260,6 +281,10 @@ def serve
 
 	statics["/compiler.js"] = cmpjs.body
 	statics["/imba.js"] = import.web('../index.imba').body
+	# `?client` builds this entry in a bundle of its own. In one bundle with the
+	# entry of `/imba.js`, the two entries share a chunk, and this server sends
+	# only the body of each entry.
+	statics["/imba-adopt.js"] = import.web('./imba-adopt.imba?client').body
 	statics["/imba.runtime.js"] = fs.readFileSync(path.resolve(__dirname,'..','src','imba','runtime.mjs'),'utf-8')
 	statics["/spec.js"] = compiler.compile(specraw,Object.assign({sourcePath: 'spec'},copts)).js
 	statics["/std.js"] = std
@@ -277,9 +302,20 @@ def serve
 		let entry = pages[src.replace(/(\.(js|html|imba))+$/,'.imba')]
 
 		if ext == 'html'
+			# A page that imports `imba/adopt` gets `imba` and `imba/adopt` from one
+			# module. With two modules, each one has its own adoption state.
+			let adopts = entry and (/^import .*['"]imba\/adopt['"]/m).test(entry.body)
+			let runtime = adopts ? '/imba-adopt.js' : '/imba.js'
+			let failure = null
+			if entry and entry.dev
+				runtime = runtime.replace(/\.js$/,'-dev.js')
+				try
+					statics[runtime] ||= await devRuntime(adopts ? './imba-adopt.imba' : '../index.imba')
+				catch e
+					failure = "the development build of the runtime failed: {e.message}"
 			let importmap = {
 				imports: {
-					'imba': '/imba.js',
+					'imba': runtime,
 					# 'imba/runtime': '/imba.js',
 					'imba/runtime': '/imba.runtime.js',
 					'imba/compiler': '/compiler.js',
@@ -287,12 +323,12 @@ def serve
 					'imba/std': '/std.js'
 				}
 			}
+			importmap.imports['imba/adopt'] = runtime if adopts
 			# A server page: the body has the HTML of the `server` function of the
 			# test file, rendered on node. The scripts are in the head, so the
 			# body has only that HTML.
 			let doc = {body: '', attributes: {}}
-			let failure = null
-			if entry and entry.server
+			if entry and entry.server and !failure
 				try
 					doc = await renderServerPage(entry.sourcePath,path.resolve(__dirname,'..'))
 				catch e
@@ -300,7 +336,7 @@ def serve
 
 			let attributes = Object.entries(doc.attributes).map(do(pair) " {pair[0]}=\"{escapeAttribute(pair[1])}\"").join('')
 			let scripts = """
-				<script src='/imba.js' type='module'></script>
+				<script src='{runtime}' type='module'></script>
 				<script src='/spec.js' type='module'></script>
 				<script src='/std.js' type='module'></script>
 				<script src='./{barename}.imba' type='module' onerror="window.PAGE_ERRORED = true; console.log('page:error',\{message: 'could not load {barename}.imba or one of its imports'\})"></script>
@@ -410,6 +446,7 @@ def main
 		pages[page.sourcePath] = page
 		let bundle = page.body.match(/^(import|export) /gm)
 		page.skip = yes if page.body.match(/# SKIP/)
+		page.dev = yes if page.body.match(/^# DEV$/m)
 		page.server = yes if page.body.match(/^export def server\b/m)
 
 	let entrypoints = pages.filter do !$1.skip
