@@ -138,7 +138,7 @@ const escapeAttributeValue = do(val)
 # `\u003C` means `<` in JavaScript and JSON strings. `\/` means `/` in CSS.
 const escapeRawText = do(str, nodeName)
 	if nodeName == 'style'
-		return str.replace(/<\/style/gi,'<\\/style')
+		return str.replace(/<\/(style)/gi) do(m,name) '<\\/' + name
 	return str.replace(/<(!--|\/script)/gi) do(m,rest) '\\u003C' + rest
 
 const escapeTextContent = do(val, nodeName)

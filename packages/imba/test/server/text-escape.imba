@@ -79,4 +79,9 @@ check "two text children cannot together end a script or style element" do
 	html = String(style)
 	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
 
+check "style text keeps the case of an escaped end tag" do
+	let rule = '.a::after \{ content: "</STYLE>"; \}'
+	let html = String(<style> rule)
+	assert.ok html.indexOf('<\\/STYLE>') >= 0, html
+
 process.exit(1) if failed
