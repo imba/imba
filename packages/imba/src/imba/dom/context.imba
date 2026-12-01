@@ -31,10 +31,17 @@ export class RenderContext < Map
 	def pop
 		renderContext.context = null
 
-	def #getRenderContext sym
+	# Returns the child context for `sym` and does not make it current.
+	# Items of keyed lists use it: nothing in such an item reads the current context.
+	def #getContext sym
 		let out = self.get(sym)
 		out || self.set(sym,out = new RenderContext(self._,sym))
-		return renderContext.context = out
+		return out
+
+	# Returns the child context for `sym` and makes it current, for the call
+	# that follows (a tag built by a method or function reads it).
+	def #getRenderContext sym
+		return renderContext.context = #getContext(sym)
 
 		# createRenderContext(self,sym)
 	def #getDynamicContext sym, key

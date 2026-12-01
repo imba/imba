@@ -246,11 +246,13 @@ export class Component < HTMLElement
 			unsuspend!
 		self
 
+	# Ends one `suspend`. After the last one, the component renders if it did not
+	# render a commit while it was suspended.
 	def unsuspend
 		let val = flags.decr('@suspended')
 		if val == 0
 			__F &= ~$EL_SUSPENDED$
-			commit! if $EL_UNRENDERED$
+			commit! if __F & $EL_UNRENDERED$
 
 		self
 

@@ -7,6 +7,10 @@ class KeyedTagFragment < Fragment
 
 	def constructor f, parent
 		super
+		# Without an end comment, the list adds its items at the end of its
+		# parent element. In a fragment, such as a slot, other nodes can come
+		# after the list, so the list keeps its end comment.
+		f &= ~$TAG_LAST_CHILD$ if parent isa Fragment
 		#domFlags = f
 		##parent = parent
 		changes = new Map
