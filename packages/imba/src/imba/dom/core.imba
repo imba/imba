@@ -141,12 +141,13 @@ const escapeAttributeValue = do(val)
 	return str
 
 # Text of a script or style element must not end the element early.
-# The HTML standard recommends to escape `<!--`, `<script` and `</script` in scripts.
+# In a script, `</script` ends the element, and `<!--` before `<script` makes the HTML
+# parser skip the next `</script>`. So `<script` alone, as in `i<scripts.length`, stays.
 # `\u003C` means `<` in JavaScript and JSON strings. `\/` means `/` in CSS.
 const escapeRawText = do(str, nodeName)
 	if nodeName == 'style'
-		return str.replace(/<\/style/gi,'<\\/style')
-	return str.replace(/<(!--|\/?script)/gi) do(m,rest) '\\u003C' + rest
+		return str.replace(/<\/(style)/gi) do(m,name) '<\\/' + name
+	return str.replace(/<(!--|\/script)/gi) do(m,rest) '\\u003C' + rest
 
 const escapeTextContent = do(val, nodeName)
 	let str = typeof val == 'string' ? val : String(val)
@@ -603,16 +604,20 @@ export class Element < Node
 		if self.textContent != undefined
 			return escapeTextContent(self.textContent,self.nodeName)
 
+		# Adjacent text children are escaped as one string:
+		# in a script or a style, each of them can hold a part of an end tag.
+		let text = ""
 		for item,i in self.childNodes
 			if typeof item == 'string'
-				o += escapeTextContent(item,self.nodeName)
+				text += item
 			elif item isa Number
-				o += "" + item
+				text += "" + item
 			elif item isa Text
-				o += escapeTextContent(item.textContent,self.nodeName)
+				text += item.textContent
 			elif item
-				o += item.outerHTML
-		return o
+				o += escapeTextContent(text,self.nodeName) + item.outerHTML
+				text = ""
+		return o + escapeTextContent(text,self.nodeName)
 
 	get outerHTML
 		let typ = self.nodeName

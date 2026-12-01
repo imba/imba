@@ -51,8 +51,12 @@ check "script text cannot end the script element" do
 	let json = JSON.stringify({name: '</script><script>alert(1)</script><!--'})
 	let html = String(<script type="application/ld+json"> json)
 	let text = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'))
-	assert.ok !(/<\/script|<script|<!--/i).test(text), html
+	assert.ok !(/<\/script|<!--/i).test(text), html
 	assert.deepEqual JSON.parse(text), JSON.parse(json)
+
+check "script code keeps a comparison with a name that starts with script" do
+	let code = 'for (let i = 0; i<scripts.length; i++) count++'
+	assert.equal String(<script> code), "<script>{code}</script>"
 
 check "style text cannot end the style element" do
 	let rule = '.a::after \{ content: "</style><script>alert(1)</script>"; \}'
@@ -65,5 +69,26 @@ check "a leading line feed in pre and textarea stays" do
 
 check "carriage returns in text and attributes stay" do
 	assert.equal String(<p title="a\rb"> "a\r\nb"), '<p title="a&#13;b">a&#13;\nb</p>'
+
+check "two text children cannot together end a script or style element" do
+	let a = 'let s = "</scr'
+	let b = 'ipt>"'
+	let script = <script>
+		a
+		b
+	let html = String(script)
+	assert.equal html.indexOf('</script'), html.length - '</script>'.length, html
+	let c = '.a::after \{ content: "</sty'
+	let d = 'le>"; \}'
+	let style = <style>
+		c
+		d
+	html = String(style)
+	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
+
+check "style text keeps the case of an escaped end tag" do
+	let rule = '.a::after \{ content: "</STYLE>"; \}'
+	let html = String(<style> rule)
+	assert.ok html.indexOf('<\\/STYLE>') >= 0, html
 
 process.exit(1) if failed
