@@ -76,7 +76,7 @@ Lifecycle order (from `component.imba` and `connectedCallback`):
 | `awaken()` | Before first mount |
 | `mount()` | When attached to the document |
 | `visit()` | When re-rendered from parent (calls `commit!`) |
-| `rendered()` | After each render cycle |
+| `rendered()` | After each render cycle in the browser. A server render does not call it |
 | `tick()` | On scheduler tick (if scheduled, default calls `commit!`) |
 | `unmount()` | When detached from the document |
 | `remount()` | When moved in the document (defaults to calling `mount!`) |

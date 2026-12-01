@@ -139,7 +139,7 @@ export class Component < HTMLElement
 	def unmount\any
 		self
 
-	# called after render
+	# Called after each render in the browser. A server render does not call it.
 	def rendered\any
 		self
 
@@ -167,7 +167,7 @@ export class Component < HTMLElement
 			return self
 		__F |= $EL_RENDERING$
 		render && render()
-		rendered()
+		rendered() if $web$
 		__F = (__F | $EL_RENDERED$) & ~$EL_RENDERING$ & ~$EL_UNRENDERED$
 
 	get autoschedule
