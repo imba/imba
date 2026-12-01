@@ -42,14 +42,16 @@ function imbaPlugin(root, compiler) {
 }
 
 // The program of the node process: it loads the spec module first, so that
-// the tests of the file only register, then it writes the result of `server`.
-function program(file) {
+// the tests of the file only register, then it writes the result of `server`
+// as JSON to the file `result`. The render can write to stdout.
+function program(file, result) {
 	return `
 import 'imba/spec'
+import fs from 'fs'
 import { server } from ${JSON.stringify(file)}
 let value = await server()
 let page = value && Object.getPrototypeOf(value) === Object.prototype ? value : { body: value }
-process.stdout.write(JSON.stringify({ body: String(page.body ?? ''), attributes: page.attributes || {} }))
+fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify({ body: String(page.body ?? ''), attributes: page.attributes || {} }))
 `
 }
 
@@ -61,9 +63,10 @@ export async function renderServerPage(file, root) {
 	const compiler = require(path.join(root, 'dist', 'compiler.cjs'))
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imba-server-page-'))
 	const outfile = path.join(dir, 'server.mjs')
+	const result = path.join(dir, 'result.json')
 	try {
 		await esbuild.build({
-			stdin: { contents: program(file), resolveDir: root, sourcefile: 'server-page.mjs', loader: 'js' },
+			stdin: { contents: program(file, result), resolveDir: root, sourcefile: 'server-page.mjs', loader: 'js' },
 			outfile,
 			bundle: true,
 			format: 'esm',
@@ -73,13 +76,13 @@ export async function renderServerPage(file, root) {
 			banner: { js: "import { createRequire as __createRequire } from 'module'; const require = __createRequire(import.meta.url);" },
 			logLevel: 'silent',
 		})
-		const output = await new Promise((resolve, reject) => {
+		await new Promise((resolve, reject) => {
 			execFile(process.execPath, [outfile], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
 				if (error) reject(new Error(stderr.trim() || error.message))
-				else resolve(stdout)
+				else resolve()
 			})
 		})
-		return JSON.parse(output)
+		return JSON.parse(fs.readFileSync(result, 'utf-8'))
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true })
 	}
