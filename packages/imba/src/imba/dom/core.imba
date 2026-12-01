@@ -582,16 +582,20 @@ export class Element < Node
 		if self.textContent != undefined
 			return escapeTextContent(self.textContent,self.nodeName)
 
+		# Adjacent text children are escaped as one string:
+		# in a script or a style, each of them can hold a part of an end tag.
+		let text = ""
 		for item,i in self.childNodes
 			if typeof item == 'string'
-				o += escapeTextContent(item,self.nodeName)
+				text += item
 			elif item isa Number
-				o += "" + item
+				text += "" + item
 			elif item isa Text
-				o += escapeTextContent(item.textContent,self.nodeName)
+				text += item.textContent
 			elif item
-				o += item.outerHTML
-		return o
+				o += escapeTextContent(text,self.nodeName) + item.outerHTML
+				text = ""
+		return o + escapeTextContent(text,self.nodeName)
 
 	get outerHTML
 		let typ = self.nodeName

@@ -63,4 +63,20 @@ check "style text cannot end the style element" do
 	let html = String(<style> rule)
 	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
 
+check "two text children cannot together end a script or style element" do
+	let a = 'let s = "</scr'
+	let b = 'ipt>"'
+	let script = <script>
+		a
+		b
+	let html = String(script)
+	assert.equal html.indexOf('</script'), html.length - '</script>'.length, html
+	let c = '.a::after \{ content: "</sty'
+	let d = 'le>"; \}'
+	let style = <style>
+		c
+		d
+	html = String(style)
+	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
+
 process.exit(1) if failed
