@@ -51,8 +51,12 @@ check "script text cannot end the script element" do
 	let json = JSON.stringify({name: '</script><script>alert(1)</script><!--'})
 	let html = String(<script type="application/ld+json"> json)
 	let text = html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>'))
-	assert.ok !(/<\/script|<script|<!--/i).test(text), html
+	assert.ok !(/<\/script|<!--/i).test(text), html
 	assert.deepEqual JSON.parse(text), JSON.parse(json)
+
+check "script code keeps a comparison with a name that starts with script" do
+	let code = 'for (let i = 0; i<scripts.length; i++) count++'
+	assert.equal String(<script> code), "<script>{code}</script>"
 
 check "style text cannot end the style element" do
 	let rule = '.a::after \{ content: "</style><script>alert(1)</script>"; \}'
