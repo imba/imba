@@ -1,0 +1,1 @@
+`classList.remove` on the server now takes the name out of the class list. Before, it put an empty string in place of the name, so removing `b` from `a b c` gave `class="a  c"`, with two spaces. The browser gives `class="a c"`.

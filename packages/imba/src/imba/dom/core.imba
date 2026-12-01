@@ -14,6 +14,9 @@ import {getDeepPropertyDescriptor} from '../utils'
 
 const manifest = {}
 
+# The `use_*` functions of the runtime record the features that the program uses here.
+global.imba ||= {}
+
 let asl = null
 
 export class Location < URL
@@ -28,6 +31,9 @@ export class Window
 export def use_window
 	global.imba.uses_window = yes
 	yes
+
+# The HTML parser drops a line feed that comes right after these start tags.
+const leadingNewlineElements = {pre: yes, textarea: yes, listing: yes}
 
 const voidElements = {
 	area: yes
@@ -130,6 +136,8 @@ const escapeAttributeValue = do(val)
 		str = str.replace(/\&/g,"&amp;")
 	if str.indexOf('"') >= 0
 		str = str.replace(/\"/g,"&quot;")
+	if str.indexOf('\r') >= 0
+		str = str.replace(/\r/g,"&#13;")
 	return str
 
 # Text of a script or style element must not end the element early.
@@ -155,6 +163,9 @@ const escapeTextContent = do(val, nodeName)
 		str = str.replace(/\</g,"&lt;")
 	if str.indexOf('>') >= 0
 		str = str.replace(/\>/g,"&gt;")
+	# The HTML parser changes each carriage return to a line feed.
+	if str.indexOf('\r') >= 0
+		str = str.replace(/\r/g,"&#13;")
 	return str
 
 # could create a fake document
@@ -241,7 +252,7 @@ class DOMTokenList
 		# self.classes.push(flag) unless self.classes.indexOf(flag) >= 0
 		let idx = self.classes.indexOf(flag)
 		if idx >= 0
-			self.classes[idx] = ''
+			self.classes.splice(idx,1)
 		self
 
 	def toggle flag
@@ -258,6 +269,16 @@ class DOMTokenList
 		# beware of perf
 		self.classes.join(" ").trim()
 
+# Gives the CSS name of the style property `name`, as the browser does:
+# `backgroundImage` is `background-image`, `webkitLineClamp` is
+# `-webkit-line-clamp`. A custom property (`--size`) keeps its name.
+def cssPropertyName name
+	return name if name[0] == '-'
+	return 'float' if name == 'cssFloat'
+	let dashed = name.replace(/[A-Z]/g) do(m) '-' + m.toLowerCase!
+	dashed = '-' + dashed if (/^(webkit|moz|ms)-/).test(dashed)
+	return dashed
+
 export class StyleDeclaration
 
 	def constructor
@@ -273,7 +294,7 @@ export class StyleDeclaration
 		let items = []
 		for own k,v of self
 			unless v isa Function
-				items.push("{k}: {v}")
+				items.push("{cssPropertyName(k)}: {v}")
 		return items.join(';')
 
 class DataSet
@@ -461,7 +482,9 @@ export class Comment < Node
 		self.value = value
 
 	get outerHTML
-		"<!-- {escapeTextContent(self.value)} -->"
+		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
+		let data = String(self.value ?? '').replace(/--(!?>)/g,'- -$1').replace(/^-?>/,' $&')
+		"<!--{data}-->"
 
 	def toString
 		if self.tag and self.tag.toNodeString
@@ -619,16 +642,23 @@ export class Element < Node
 
 		for own key,value of self.attributes
 			continue if key == 'id' and idattr
+			continue if key == 'style' and ##style
 
 			sel += " {key}=\"{escapeAttributeValue(value)}\""
 
 		if ##style
-			sel += " style=\"{escapeAttributeValue(##style.toString())}\""
+			let rules = ##style.toString()
+			let own = self.attributes.style
+			rules = own + (/;\s*$/.test(own) ? ' ' : '; ') + rules if own and rules
+			rules ||= own
+			sel += " style=\"{escapeAttributeValue(rules)}\"" if rules
 
 		if voidElements[typ]
 			return "<{sel}>"
 		else
-			return "<{sel}>{self.innerHTML}</{typ}>"
+			let html = self.innerHTML
+			html = '\n' + html if html[0] == '\n' and leadingNewlineElements[typ]
+			return "<{sel}>{html}</{typ}>"
 
 	get firstChild
 		self.childNodes[0]
@@ -1003,6 +1033,8 @@ export def createDynamic value, parent, flags, text
 	elif value isa Node
 		# check if node already exists somewhere else in dom
 		return value
+	elif value.#isRichElement
+		return value
 	elif typeof value == 'string' or (value and value.prototype isa Node)
 		return createComponent(value,parent,flags,text)
 
@@ -1018,6 +1050,8 @@ export def defineTag name, klass, options = {}
 	if name.indexOf('-') == -1
 		componentName = klass.nodeName = "{name}-tag"
 		CustomTagToElementNames[name] = componentName
+		# createComponent creates the element by this name
+		TYPES[componentName] = TYPES[name]
 
 	if options.extends
 		proto.#htmlNodeName = options.extends

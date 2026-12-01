@@ -41,7 +41,6 @@ export class Fragment
 	def #getRenderContext sym
 		createRenderContext(self,sym)
 
-let counter = 0
 # like a list
 class VirtualFragment < Fragment
 	def constructor flags, parent
@@ -50,7 +49,7 @@ class VirtualFragment < Fragment
 		parentNode = null
 		#domFlags = flags
 		childNodes = []
-		#end = createComment('slot' + counter++)
+		#end = createComment('slot')
 
 		if parent
 			parent.#appendChild(self)

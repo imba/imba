@@ -63,6 +63,13 @@ check "style text cannot end the style element" do
 	let html = String(<style> rule)
 	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
 
+check "a leading line feed in pre and textarea stays" do
+	assert.equal String(<pre> "\nline"), "<pre>\n\nline</pre>"
+	assert.equal String(<textarea> "\nline"), "<textarea>\n\nline</textarea>"
+
+check "carriage returns in text and attributes stay" do
+	assert.equal String(<p title="a\rb"> "a\r\nb"), '<p title="a&#13;b">a&#13;\nb</p>'
+
 check "two text children cannot together end a script or style element" do
 	let a = 'let s = "</scr'
 	let b = 'ipt>"'
