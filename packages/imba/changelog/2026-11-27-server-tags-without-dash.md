@@ -1,0 +1,1 @@
+A tag without a dash in its name, such as `tag op`, now renders on the server. `defineTag` registers such a tag under its own name, and `createComponent` creates the element by the name with `-tag` added. The server did not find the type under that second name, so it made a plain element and did not render the tag. The server now registers the type under both names.

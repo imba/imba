@@ -1,0 +1,1 @@
+A dynamic tag `<(expr)>` now renders on the server when the expression gives a fragment, for example a method that returns `<>` with tags in it. Before, the server threw, because its `createDynamic` had no branch for fragments. The browser version has that branch.
