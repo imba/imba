@@ -17490,6 +17490,8 @@ class Tag extends TagLike {
 
   // The node that this detached tag is placed under. A tag in the expression
   // of a dynamic tag `<(expr)>` is placed where that dynamic tag is placed.
+  // A root tag that is not memoized (`new <div>`) has no place: its cache
+  // is a new object in each call.
   placeRef() {
     let p = this.parent();
     if (p instanceof Tag && p.isDynamicType()) {
@@ -17497,6 +17499,7 @@ class Tag extends TagLike {
         ? p.placeRef()
         : p.fragment().tvar();
     }
+    if (!p && !this.isMemoized()) return null;
     return this.parentRef();
   }
 
