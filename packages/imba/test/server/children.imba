@@ -67,6 +67,12 @@ check "a slot writes the same comment in each render" do
 	assert.equal first, second
 	assert.ok first.indexOf('<b>x</b><!--slot-->') >= 0, first
 
+check "comment data cannot end the comment early" do
+	for data in ['>a', '->a', 'a-->b', 'a--!>b']
+		let html = String(document.createComment(data))
+		assert.equal html.indexOf('-->'), html.length - 3, html
+		assert.equal html.indexOf('--!>'), -1, html
+
 tag frag-method
 	def part
 		<>
