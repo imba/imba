@@ -797,6 +797,7 @@ def claimDefer comp
 Adopts the server element `el` of a component: its first render takes the
 server nodes instead of making new nodes. Later renders work as usual.
 The server HTML must come from `writeHTML(node, adoptable: yes)`.
+Experimental: the options and the result can change in a later version.
 Options:
 - `props`: values to set before the render.
 - `budget`: milliseconds per task. Children that do not fit wait for a later task.

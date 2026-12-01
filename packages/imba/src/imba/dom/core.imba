@@ -522,7 +522,8 @@ export def createSlotStart slot
 ###
 Gives the HTML of `node` in an object: {html}. The HTML is the text of
 `String(node)`. With `adoptable: yes`, the HTML also has the adoption marks,
-which `adopt` of `imba/adopt` reads in the browser.
+which `adopt` of `imba/adopt` reads in the browser. The `adoptable` option is
+experimental, as `imba/adopt` is.
 ###
 export def writeHTML node, o = {}
 	let outside = adoptMarks

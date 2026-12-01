@@ -1,5 +1,7 @@
 # Server Rendering
 
+> [tip box yellow] The adoption of server HTML (`adopt` of `imba/adopt`, and the `adoptable` option of `writeHTML`) is an [experimental](/experimental) feature. Its API can change.
+
 Imba can render your components on the server. The browser then shows the content before the script loads. When the script loads, `adopt` from `imba/adopt` takes the server HTML: the first browser render of each component uses the server nodes and makes no new nodes. Later renders work as usual.
 
 This page shows a server render with a plain Node server and no framework. The example has three files:

@@ -255,6 +255,8 @@ imba.mount <app-root>, document.getElementById('app')   # specific target
 
 The server renders a tag to HTML, and the browser adopts that HTML: the first browser render takes the server nodes instead of making new nodes. Guide: `apps/imba.io/content/docs/server-rendering.md`.
 
+The adoption (`imba/adopt` and the `adoptable` option of `writeHTML`) is experimental: its API can change.
+
 ```imba
 # server: the adoption marks are in the HTML only with `adoptable: yes`
 let {html} = imba.writeHTML(<app-root data=data>, adoptable: yes)
