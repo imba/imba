@@ -4,6 +4,7 @@ import fs from 'fs'
 import * as compiler from '../dist/compiler.cjs'
 import http from 'http'
 import * as esbuild from 'esbuild'
+import {renderServerPage} from './render-server-page.mjs'
 
 const helpers = compiler.helpers
 
@@ -238,6 +239,13 @@ def run page
 		if page.error
 			console.log "evaluate the loading now!"
 
+def escapeAttribute value
+	String(value).replace(/&/g,'&amp;').replace(/"/g,'&quot;')
+
+# JSON for the text of a script element: `<` cannot end the element.
+def scriptJSON value
+	JSON.stringify(value).replace(/</g,'\\u003c')
+
 def serve
 	let statics = {}
 
@@ -279,18 +287,35 @@ def serve
 					'imba/std': '/std.js'
 				}
 			}
-			let html = """
-				<html><head>
-				<meta charset='UTF-8'>
-				<script type='importmap'>{JSON.stringify(importmap)}</script>
+			# A server page: the body has the HTML of the `server` function of the
+			# test file, rendered on node. The scripts are in the head, so the
+			# body has only that HTML.
+			let doc = {body: '', attributes: {}}
+			let failure = null
+			if entry and entry.server
+				try
+					doc = await renderServerPage(entry.sourcePath,path.resolve(__dirname,'..'))
+				catch e
+					failure = "the server render of {barename}.imba failed: {e.message}"
+
+			let attributes = Object.entries(doc.attributes).map(do(pair) " {pair[0]}=\"{escapeAttribute(pair[1])}\"").join('')
+			let scripts = """
 				<script src='/imba.js' type='module'></script>
 				<script src='/spec.js' type='module'></script>
 				<script src='/std.js' type='module'></script>
-				</head><body>
-				<script>window.addEventListener('error',function()\{ window.PAGE_ERRORED = true; \});</script>
 				<script src='./{barename}.imba' type='module' onerror="window.PAGE_ERRORED = true; console.log('page:error',\{message: 'could not load {barename}.imba or one of its imports'\})"></script>
 				<script type='module'>if (!window.PAGE_ERRORED) SPEC.run();</script>
-				</body></html>
+			"""
+			if failure
+				scripts = "<script>console.log('page:error',{scriptJSON({message: failure})})</script>"
+
+			let html = """
+				<html{attributes}><head>
+				<meta charset='UTF-8'>
+				<script type='importmap'>{JSON.stringify(importmap)}</script>
+				<script>window.addEventListener('error',function()\{ window.PAGE_ERRORED = true; \});</script>
+				{scripts}
+				</head><body>{doc.body}</body></html>
 			"""
 
 			res.write(html)
@@ -385,6 +410,7 @@ def main
 		pages[page.sourcePath] = page
 		let bundle = page.body.match(/^(import|export) /gm)
 		page.skip = yes if page.body.match(/# SKIP/)
+		page.server = yes if page.body.match(/^export def server\b/m)
 
 	let entrypoints = pages.filter do !$1.skip
 
