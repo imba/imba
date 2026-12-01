@@ -435,7 +435,32 @@ def claimDeferred
 	finally
 		claim.running = no
 		claimUnpatch!
+	claimDone!
 	return
+
+# Calls the `done` functions of the adoptions when no part waits and no claim
+# render runs.
+def claimDone
+	return if claim.depth or claim.running or claim.deferred.length or !claim.done.length
+	let list = claim.done
+	claim.done = []
+	for fn in list
+		try
+			fn!
+		catch e
+			# the next `done` functions of the list still run
+			global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+	return
+
+# The result that `done` gets: the counts since `start`, the counts when the
+# adoption started.
+def claimResult start
+	return {
+		claimed: claim.claimed - start.claimed
+		created: claim.created - start.created
+		repaired: claim.repaired - start.repaired
+		report: claim.report.slice(start.report)
+	}
 
 # Renders the component `comp` the first time, in claim mode.
 def claimCommit comp
@@ -770,14 +795,24 @@ def claimDefer comp
 ###
 Adopts the server element `el` of a component: its first render takes the
 server nodes instead of making new nodes. Later renders work as usual.
-Options: `props` (values to set before the render), `budget` (milliseconds
-per task; children that do not fit wait for a later task), `dev` (report
-each repair in `adopt.claim.report`), `schedule` (default yes, as `imba.mount`).
+The server HTML must come from `writeHTML(node, adoptable: yes)`.
+Options:
+- `props`: values to set before the render.
+- `budget`: milliseconds per task. Children that do not fit wait for a later task.
+- `dev`: describe each repair in the `report` of the result.
+- `schedule`: default yes, as `imba.mount`.
+- `done`: a function that the adoption calls one time when no part waits. It
+  gets the counts since this call: {claimed, created, repaired, report}. These
+  are the server nodes that the render took, the nodes that it made new, the
+  repairs, and with `dev`, a description of each repair. When no part waits
+  after the first render, `done` runs before `adopt` returns. When two
+  adoptions run at the same time, the counts of each have the work of both.
 ###
 export def adopt el, o = {}
 	claim.dev = !!o.dev
 	claim.budget = o.budget ?? Infinity
 	claim.slice = global.performance.now!
+	let start = {claimed: claim.claimed, created: claim.created, repaired: claim.repaired, report: claim.report.length}
 
 	unless el.__F & $EL_INITED$
 		el.##claimAt = el.firstChild
@@ -792,6 +827,11 @@ export def adopt el, o = {}
 	el.commit!
 	if claim.depth == 0 and claim.mounts.length
 		claimFinish!
+	# after the first render: when it throws, `done` does not run
+	if o.done
+		let done = o.done
+		claim.done.push(do done(claimResult(start)))
+	claimDone!
 	return el
 
 # The fields of the adoption state and the claim functions that the DOM
@@ -814,6 +854,8 @@ claim.running = no
 claim.dev = no
 claim.report = []
 claim.snapshots = []
+# the `done` functions of the adoptions that did not end
+claim.done = []
 # components that an earlier `adopt` set up, claimed again by the render of
 # their parent
 claim.islands = []
@@ -844,8 +886,6 @@ claim.endList = claimListEnd
 claim.endItem = claimItemEnd
 claim.commit = claimCommit
 claim.defer = claimDefer
-
-adopt.claim = claim
 
 let instance = global.imba ||= {}
 instance.adopt = adopt
