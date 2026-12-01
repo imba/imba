@@ -1,0 +1,574 @@
+# SKIP
+# The cases of the adoption tests, for node and for the browser. A case has a
+# root tag, a state function and an update function. The server renders the
+# root with the state. In the browser, a test adopts that HTML, then applies
+# the update and renders again.
+import {adopt} from 'imba/adopt'
+import {count,startCounting,stopCounting,created,ser,allNodes,frame,watchClasses,trapErrors} from './helpers.imba'
+$node$ import {writeHTML,renderContext} from 'imba'
+
+export const S = {}
+export const CASES = []
+
+def add name, root, state, update
+	CASES.push({name: name, root: root, state: state, update: update})
+
+def reset o
+	for own k of S
+		delete S[k]
+	Object.assign(S, {mounts: [], setups: [], clicks: 0}, o)
+
+export def setState name
+	let c = CASES.find(do $1.name == name)
+	reset(c.state!)
+	return c
+
+# ---------------------------------------------------------------------------
+
+tag a-static
+	def render
+		<self>
+			<header.top title="t"> <h1> "Title"
+			<p.lead> "Static text"
+			<ul.links>
+				<li> <a href="/a"> "A"
+				<li> <a href="/b"> "B"
+			<hr>
+			<p> "a < b & c"
+
+add 'static', 'a-static', (do {}), (do S.x = 1)
+
+tag a-text
+	def render
+		<self>
+			<p.one> "Hello {S.name}"
+			<p.two>
+				S.first
+				S.last
+			<p.three> S.empty
+			<p.four>
+				S.empty
+				S.first
+				S.empty
+			<p.five> S.num
+			<p.six>
+				"a"
+				S.first
+				<b> "x"
+				S.last
+				"z"
+
+add 'text', 'a-text', (do {name: 'Ada', first: 'Ada', last: 'Lovelace', empty: '', num: 42}), do
+	S.name = 'Grace'
+	S.first = ''
+	S.last = 'Hopper'
+	S.empty = 'now'
+	S.num = 0
+
+tag a-attrs
+	def render
+		<self>
+			<div.box title=S.name data-n=S.num .on=S.on .off=S.off .tone-{S.tone}> "box"
+			<a href="/x/{S.id}" aria-label=S.label> "link"
+			<input type='checkbox' checked=S.on>
+			<input type='text' value=S.name>
+			<span hidden=S.off> "shown"
+
+add 'attrs', 'a-attrs', (do {name: 'Ada', num: 1, on: yes, off: no, tone: 'red', id: 7, label: 'Go'}), do
+	S.name = 'Bo'
+	S.num = 2
+	S.on = no
+	S.off = yes
+	S.tone = 'blue'
+	S.id = 8
+	S.label = null
+
+tag a-branches
+	def render
+		<self>
+			if S.on
+				<b.yes> "on"
+			else
+				<i.no> "off"
+			if S.off
+				<span.never> "never"
+			<p> S.on ? "a" : "b"
+			if S.on
+				<div.wrap>
+					if S.inner
+						<em> "inner"
+					<span> "after"
+			<footer> "end"
+
+add 'branches', 'a-branches', (do {on: yes, off: no, inner: yes}), do
+	S.on = no
+	S.off = yes
+	S.inner = no
+
+tag a-row
+	prop item
+	def render
+		<self.row .done=item.done>
+			<span.title> item.title
+			if item.note
+				<em> item.note
+
+tag a-lists
+	def render
+		<self>
+			<ul.plain> for item in S.items
+				<li> item.title
+			<ol.keyed> for item in S.items
+				<li key=item.id> <a-row item=item>
+			<div.none> for item in S.none
+				<span> item
+			<section>
+				for item in S.items
+					<h3> item.title
+				<p> "after list"
+
+add 'lists', 'a-lists', (do {none: [], items: [{id: 1, title: 'A', done: yes, note: 'n1'}, {id: 2, title: 'B', done: no}, {id: 3, title: 'C'}]}), do
+	S.items = [S.items[2], {id: 4, title: 'D', note: 'n4'}, S.items[0]]
+	S.none = ['x']
+
+tag a-leaf
+	prop label
+	css c:blue
+	def mount
+		S.mounts.push("leaf:{label}")
+	def render
+		<self .big=(label.length > 3)> <span> label
+
+tag a-mid
+	prop user
+	def mount
+		S.mounts.push('mid')
+	def render
+		<self>
+			<a-leaf label=user.name>
+			<a-leaf label="static">
+			<p> "mid {user.age}"
+
+tag a-components
+	def mount
+		S.mounts.push('root')
+	def render
+		<self>
+			<a-mid user=S.user>
+			<a-leaf label=S.user.city>
+
+add 'components', 'a-components', (do {user: {name: 'Ada', age: 36, city: 'London'}}), do
+	S.user = {name: 'Al', age: 40, city: 'Paris'}
+
+tag a-card
+	def render
+		<self>
+			<header> <slot name="head"> "default head"
+			<div.body> <slot>
+			<footer> <slot name="foot"> "default foot"
+
+tag a-slots
+	def render
+		<self>
+			<a-card>
+				<h3 slot="head"> S.title
+				<p> "Hello {S.name}"
+				if S.pro
+					<b> "pro"
+				<span> "static"
+			<a-card> "only text {S.name}"
+
+add 'slots', 'a-slots', (do {title: 'T', name: 'Ada', pro: yes}), do
+	S.title = 'T2'
+	S.name = 'Bo'
+	S.pro = no
+
+tag a-dynamic
+	def part
+		<em.part> "part {S.name}"
+	def frag
+		<>
+			<b> "x"
+			<i> S.name
+	def render
+		<self>
+			<(part!)>
+			<(S.on ? <b.dyn> "on" : null)>
+			<(frag!)>
+			<p> "after"
+
+add 'dynamic', 'a-dynamic', (do {name: 'Ada', on: yes}), do
+	S.name = 'Bo'
+	S.on = no
+
+tag a-fragment
+	def render
+		<self>
+			<div.f>
+				<>
+					<span> "one"
+					if S.on
+						<span> "two"
+				<p> "tail"
+
+add 'fragment', 'a-fragment', (do {on: yes}), (do S.on = no)
+
+tag a-svg
+	def render
+		<self>
+			<svg.icon viewBox="0 0 10 10" width=S.size>
+				<path d="M0 0L10 10">
+				<circle cx=5 cy=5 r=S.r>
+			<p> "after"
+
+add 'svg', 'a-svg', (do {size: 10, r: 2}), do
+	S.size = 20
+	S.r = 3
+
+tag a-events
+	def bump
+		S.clicks++
+	def render
+		<self>
+			<button @click=bump> "Clicks {S.clicks}"
+			<input.name bind=S.name>
+
+add 'events', 'a-events', (do {name: 'Ada'}), (do S.name = 'Bo')
+
+# A part of a course page: a header, a list of lessons in sections, cards and
+# icons.
+tag a-lesson
+	prop lesson
+	def render
+		<self.lesson .done=lesson.done .locked=lesson.locked>
+			<span.num> lesson.num
+			<span.title> lesson.title
+			<span.time> "{lesson.min} min"
+			if lesson.locked
+				<svg.lock viewBox="0 0 8 8"> <path d="M1 4h6v4H1z">
+
+tag a-section
+	prop section
+	def render
+		<self.section>
+			<h3> section.title
+			<div.lessons> for lesson in section.lessons
+				<a-lesson key=lesson.id lesson=lesson>
+
+tag a-course
+	def render
+		<self>
+			<header.hero>
+				<h1> S.course.title
+				<p.desc> S.course.desc
+				<a-card>
+					<span slot="head"> "{S.course.count} lessons"
+					<p> S.course.teacher
+			<main> for section in S.course.sections
+				<a-section key=section.id section=section>
+
+def course n
+	let sections = []
+	let id = 0
+	for s in [0 ... n]
+		let lessons = []
+		for l in [0 ... 6]
+			id++
+			lessons.push({id: id, num: id, title: "Lesson {id}", min: (id % 7) + 2, done: id % 3 == 0, locked: id % 5 == 0})
+		sections.push({id: s + 1, title: "Section {s + 1}", lessons: lessons})
+	{title: 'Learn JavaScript', desc: 'A course', teacher: 'Sam', count: id, sections: sections}
+
+add 'course', 'a-course', (do {course: course(4)}), do
+	S.course.sections[0].lessons[0].done = yes
+	S.course.sections[1].lessons.reverse!
+	S.course.title = 'Learn JS'
+
+add 'course-big', 'a-course', (do {course: course(30)}), do
+	S.course.sections[0].lessons[0].done = yes
+	S.course.sections[20].lessons.reverse!
+
+# Islands: each `a-isle` can be adopted alone, before the page.
+tag a-isle
+	prop label
+	def setup
+		S.setups.push("isle:{label}")
+	def mount
+		S.mounts.push("isle:{label}")
+	def bump
+		S.clicks++
+	def render
+		<self>
+			<button @click=bump> "isle {label} {S.clicks}"
+
+tag a-islands
+	def setup
+		S.setups.push('page')
+	def mount
+		S.mounts.push('page')
+	def render
+		<self>
+			<h1> "page"
+			<a-isle label="one">
+			<p> "between"
+			<a-isle label="two">
+
+add 'islands', 'a-islands', (do {}), (do S.clicks = 5)
+
+# ---------------------------------------------------------------------------
+
+# Elements with a reference name (`$body`). A getter of the component makes
+# the element, so the claim must take the server element at its place.
+tag a-refs
+	def mount
+		S.mounts.push('refs')
+	def render
+		<self>
+			<div$body.body>
+				<p> "inside {S.label}"
+				<a-leaf$leaf label=S.label>
+			if S.on
+				<b$flag.flag> "on"
+			<span.after> "after"
+
+add 'refs', 'a-refs', (do {label: 'Ada', on: yes}), do
+	S.label = 'Eve'
+	S.on = no
+
+# A component that renders itself: its `render?` is no, so `commit` does not
+# render it. It must still mount.
+tag a-selfdraw
+	get render?
+		no
+	def mount
+		S.mounts.push('selfdraw')
+		flags.add('mounted')
+
+tag a-contours
+	def render
+		<self>
+			<a-selfdraw>
+			<a-selfdraw$ring>
+			<p> "text"
+
+add 'self-render', 'a-contours', (do {}), (do S.x = 1)
+
+# Class names that a method adds before the render places the element, and
+# flags of a dynamic tag.
+tag a-plain
+	def render
+		<self> <span> "plain"
+
+tag a-classes
+	def make-div
+		let el = <div.base> "view"
+		el.flags.add('added')
+		return el
+	def make-plain
+		let el = <a-plain>
+		el.flags.add('typed')
+		return el
+	def render
+		<self>
+			<(#div ||= make-div!) .fixed .dyn=S.on>
+			<(#plain ||= make-plain!) .wide .dyn=S.on>
+			<p.plain .on=S.on> "p"
+
+add 'classes', 'a-classes', (do {on: yes}), (do S.on = no)
+
+# A component with a class field that its init sets. Its `unmount` reads the
+# field. The faulty server HTML has it where the browser render has none.
+tag a-field
+	els = {}
+	def unmount
+		for own name, el of els
+			S.mounts.push("field {name}")
+	def render
+		<self> <i> "field"
+
+# `<global>` and `<teleport>`: the server writes the element of each hook and
+# no content. After the adoption the hooks add their listeners, and the
+# browser renders their content into the body and into `#modal`, as a client
+# render does.
+tag a-modal
+	def mount
+		S.mounts.push('modal')
+	def render
+		<self> <p> "modal {S.label}"
+
+tag a-teleports
+	def hit
+		S.hits++
+	def render
+		<self>
+			<p.before> "before"
+			<global @hit=hit>
+			<global.overlay> <b.glob> "glob {S.label}"
+			<teleport to="#modal"> <a-modal>
+			<span.after> "after {S.label}"
+
+add 'teleports', 'a-teleports', (do {label: 'Ada', hits: 0}), (do S.label = 'Eve')
+
+# A dynamic tag name that names a plain element
+tag a-dynname
+	def render
+		<self>
+			<{S.link ? 'a' : 'div'}.box title=S.name>
+				<span> S.name
+				<b> "x"
+			<p> "after"
+
+add 'dynname', 'a-dynname', (do {name: 'Ada', link: no}), do
+	S.name = 'Eve'
+	S.link = yes
+
+# ---------------------------------------------------------------------------
+
+# An `if` branch with one element at the end of its parent, and an `if`
+# branch with one element before a text. In the faults, the server has an
+# empty comment in place of the element of the branch.
+tag a-branch-end
+	def render
+		<self>
+			<div.last>
+				<p.lead> "lead {S.name}"
+				if S.on
+					<b.dyn> "on"
+			<div.text>
+				<p.lead> "lead"
+				if S.on
+					<i.dyn> "on"
+				"tail {S.name}"
+
+add 'branch-end', 'a-branch-end', (do {on: yes, name: 'Ada'}), do
+	S.name = 'Eve'
+
+# A component whose render adds a class with `classList` after its template,
+# as code that does not use the flags of Imba. Only the browser adds the
+# class, so in an adoption the change shows in the class of the page.
+tag a-direct-class
+	def render
+		<self.dbox>
+			<p> "direct {S.label}"
+		classList.add('direct') if global.matchMedia
+
+add 'direct-class', 'a-direct-class', (do {label: 'Ada'}), do
+	S.label = 'Eve'
+
+# ---------------------------------------------------------------------------
+
+# A new client render of the root of case `c`, not in the document.
+export def newRoot c
+	<{c.root}>
+
+# The server HTML of the root of case `name`, with the adoption marks.
+export def caseHTML name
+	let c = setState(name)
+	renderContext.context = null
+	writeHTML(newRoot(c),adoptable: yes).html
+
+# An element of the server HTML of a page that holds the HTML of one run.
+# `data-changed` tells whether a fault changed the HTML of its case.
+export def runElement id, html, changed = null
+	let attrs = changed === null ? '' : " data-changed=\"{changed ? 'yes' : 'no'}\""
+	"<div id=\"{id}\" data-root=\"app\"{attrs}>{html}</div>"
+
+# The content of the hooks of case `teleports`: tag, sorted classes and text
+# of each `b.glob`, and each `a-modal` in `#modal` as text.
+def copies
+	{
+		glob: Array.from(global.document.querySelectorAll('b.glob')).map(do(b) b.localName + '|' + Array.from(b.classList).sort!.join(' ') + '|' + b.textContent)
+		modal: Array.from(global.document.querySelectorAll('#modal > a-modal')).map(do(m) ser(m))
+	}
+
+def label node
+	return node.localName if node.nodeType == 1
+	(node.nodeType == 3 ? '#text ' : '#comment ') + JSON.stringify(node.data.slice(0,24))
+
+# Adopts the server HTML of case `name` in the element with the id `id`.
+# Then it compares the page with a client render of the same state, before
+# and after the update of the case. It returns the values that the tests
+# check. At the end, the run removes its elements: later commits must not
+# render them with the state of another case.
+export def runCase id, name
+	let c = setState(name)
+	let app = global.document.getElementById(id)
+	let root = app.firstElementChild
+	let fresh = global.document.createElement('div')
+	fresh.dataset.root = 'fresh'
+	global.document.body.appendChild(fresh)
+	let errors = trapErrors!
+	let res = {}
+	try
+		let before = allNodes(root)
+		res.upgraded = root.constructor !== global.HTMLElement
+		let bodyBefore = new Set(allNodes(global.document.body))
+		# The server nodes that the adoption inserts again (moves). A moved node
+		# loses the focus, the caret and the selection, and a moved scroll
+		# container loses its scroll position.
+		let serverNodes = new Set(before)
+		let moves = new global.MutationObserver(do yes)
+		moves.observe(global.document.body,childList: yes, subtree: yes)
+		let classes = watchClasses(global.document.body)
+		let result = null
+		startCounting!
+		adopt(root,dev: yes, done: do(r) result = r)
+		stopCounting!
+		let moved = new Set
+		for m in moves.takeRecords!
+			for node in Array.from(m.addedNodes)
+				moved.add(node) if serverNodes.has(node)
+		moves.disconnect!
+		res.moved = moved.size
+		res.movedNodes = Array.from(moved).slice(0,8).map(label)
+		res.classWrites = classes.end(serverNodes)
+		res.count = Object.assign({},count)
+		res.created = created!
+		res.doneAtReturn = !!result
+		res.stats = result and {claimed: result.claimed, created: result.created, repaired: result.repaired}
+		res.kinds = result ? result.report.map(do $1.kind) : null
+		res.total = before.length
+		res.kept = before.filter(do $1.isConnected and root.contains($1)).length
+		res.mounted = root.mounted?
+		# the nodes that the adoption added, in the root and outside it (the
+		# content of teleports)
+		let added = allNodes(global.document.body).filter(do !bodyBefore.has($1))
+		res.addedInRoot = added.filter(do root.contains($1)).length
+		res.addedOutside = added.length - res.addedInRoot
+		if name == 'teleports'
+			global.dispatchEvent(new CustomEvent('hit'))
+			res.hits = S.hits
+		let mountsAdopted = S.mounts.slice!
+		# a new client render with the same state
+		setState(name)
+		imba.mount(newRoot(c),fresh)
+		res.mounts = {adopted: mountsAdopted, fresh: S.mounts.slice!}
+		res.adopted = ser(app)
+		res.expected = ser(fresh)
+		res.copies = copies! if name == 'teleports'
+		if name == 'events'
+			root.querySelector('button').click!
+			root.querySelector('button').click!
+			res.clicks = S.clicks
+			let input = root.querySelector('input')
+			input.value = 'Typed'
+			input.dispatchEvent(new Event('input', bubbles: yes))
+			res.bound = S.name
+			setState(name)
+		# a later update: both roots render the new state
+		c.update!
+		startCounting!
+		await imba.commit!
+		await frame!
+		stopCounting!
+		res.updateCreated = created!
+		res.adoptedAfter = ser(app)
+		res.expectedAfter = ser(fresh)
+		res.copiesAfter = copies! if name == 'teleports'
+		res.keptAfterUpdate = before.filter(do $1.isConnected and root.contains($1)).length
+	finally
+		stopCounting!
+		app.remove!
+		fresh.remove!
+		await imba.commit!
+		res.errors = errors.stop!
+	return res
