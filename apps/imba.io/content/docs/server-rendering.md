@@ -97,7 +97,7 @@ Put the `data-imba-adopt` attribute on the `<html>` element of each page that th
 | Option | Value |
 |--------|-------|
 | `props` | Values to set on `el` before the render. |
-| `budget` | Milliseconds of work in one task. Child components that do not fit wait for a later task. Their server nodes stay as they are until then. |
+| `budget` | Milliseconds of work in one task. Child components that do not fit wait for a later task. Their server nodes stay as they are until then. Each later task renders at least one of them. |
 | `dev` | `yes`: describe each repair in the `report` of the result. |
 | `schedule` | The default `yes` makes `el` render again after events and `imba.commit`, as `imba.mount` does. `no` stops that. |
 | `done` | A function that the adoption calls one time, when no part waits. |

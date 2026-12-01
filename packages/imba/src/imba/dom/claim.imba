@@ -400,7 +400,8 @@ def claimFinish
 def claimOverBudget
 	claim.budget < Infinity and (global.performance.now! - claim.slice) > claim.budget
 
-# Renders the components that wait, in tree order, one task per budget.
+# Renders the components that wait, in tree order. A task renders at least one
+# of them, and ends when it has used its time budget.
 # The setters stay replaced for the whole task, not for each component.
 def claimDeferred
 	claim.slice = global.performance.now!
@@ -408,10 +409,6 @@ def claimDeferred
 	claimPatch!
 	try
 		while claim.deferred.length
-			if claimOverBudget!
-				claimMount! if claim.mounts.length
-				global.setTimeout(claimDeferred,0)
-				return
 			let c = claim.deferred.shift!
 			if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
 				continue
@@ -424,6 +421,10 @@ def claimDeferred
 			catch e
 				# the server nodes of `c` stay; the next components go on
 				global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+			if claim.deferred.length and claimOverBudget!
+				claimMount! if claim.mounts.length
+				global.setTimeout(claimDeferred,0)
+				return
 		# a component whose commit did not render mounts now
 		claimMount! if claim.mounts.length
 		# nothing waits: the slots of components that did not render end here
@@ -799,6 +800,7 @@ The server HTML must come from `writeHTML(node, adoptable: yes)`.
 Options:
 - `props`: values to set before the render.
 - `budget`: milliseconds per task. Children that do not fit wait for a later task.
+  Each later task renders at least one of them.
 - `dev`: describe each repair in the `report` of the result.
 - `schedule`: default yes, as `imba.mount`.
 - `done`: a function that the adoption calls one time when no part waits. It
