@@ -1,0 +1,1 @@
+In the browser, the cleanup of `imba/spec` after a top-level `describe` now removes only the nodes that the tests added to the page body. Before, it removed all nodes of the body. So the HTML that a page has in its body before the tests start, such as the HTML of a server render, stays for all tests.
