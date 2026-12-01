@@ -41,11 +41,7 @@ check "hashString gives the 32-bit FNV-1a hash in base 36" do
 check "content from innerHTML gets its hash when the page can be adopted" do
 	let html = '<b>bold</b> text'
 	assert.equal String(<div.md innerHTML=html>), '<div class="md"><b>bold</b> text</div>'
-	global.imba.adoptable = yes
-	try
-		assert.equal String(<div.md innerHTML=html>), "<div class=\"md\" data-ssr-h=\"{hashString(html)}\"><b>bold</b> text</div>"
-		assert.equal String(<div.md innerHTML=''>), '<div class="md"></div>'
-	finally
-		global.imba.adoptable = no
+	assert.equal imba.writeHTML(<div.md innerHTML=html>, adoptable: yes).html, "<div class=\"md\" data-ssr-h=\"{hashString(html)}\"><b>bold</b> text</div>"
+	assert.equal imba.writeHTML(<div.md innerHTML=''>, adoptable: yes).html, '<div class="md"></div>'
 
 process.exit(1) if failed

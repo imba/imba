@@ -480,6 +480,8 @@ export class Text < Node
 # nested `outerHTML` calls (the number starts again at depth 0).
 let adoptIds = 0
 let adoptDepth = 0
+# Yes while `writeHTML` writes HTML with the adoption marks.
+let adoptMarks = no
 
 export class Comment < Node
 
@@ -506,13 +508,27 @@ class SlotStart < Comment
 	get outerHTML
 		let slot = #slot
 		let id = slot.##up..#adoptId
-		return '' unless id
+		return '' unless adoptMarks and id
 		let name = slot.#slotName
 		"<!--[{id}{name == '__' ? '' : '.' + name}-->"
 
-# Called by fragments for slot content when the server writes adoption markers.
+# Called by fragments for slot content. The start writes HTML only when
+# `writeHTML` writes the adoption marks, so a render can come before that call.
 export def createSlotStart slot
-	global.imba.adoptable ? new SlotStart(slot) : null
+	new SlotStart(slot)
+
+###
+Gives the HTML of `node` in an object: {html}. The HTML is the text of
+`String(node)`. With `adoptable: yes`, the HTML also has the adoption marks,
+which `adopt` of `imba/adopt` reads in the browser.
+###
+export def writeHTML node, o = {}
+	let outside = adoptMarks
+	adoptMarks = !!o.adoptable
+	try
+		return {html: String(node)}
+	finally
+		adoptMarks = outside
 
 # The children of `el` as HTML that the browser can adopt: a Text node that
 # follows another Text node, or that is empty, gets `<!--|-->` first, so the
@@ -660,7 +676,7 @@ export class Element < Node
 		if self.textContent != undefined
 			return escapeTextContent(self.textContent,self.nodeName)
 
-		if global.imba.adoptable
+		if adoptMarks
 			return adoptableHTML(self)
 
 		for item,i in self.childNodes
@@ -692,7 +708,7 @@ export class Element < Node
 			self.dehydrate!
 
 		#adoptId = null
-		if global.imba.adoptable
+		if adoptMarks
 			adoptIds = 0 if adoptDepth == 0
 			if self.__slots
 				for own name,slot of self.__slots
@@ -702,9 +718,9 @@ export class Element < Node
 
 		sel += " id=\"{escapeAttributeValue(idattr)}\"" if idattr
 		sel += " class=\"{escapeAttributeValue(cls)}\"" if cls
-		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and global.imba.adoptable
+		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and adoptMarks
 		# `imba.adopt` keeps this content when the browser sets a value with the same hash
-		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and global.imba.adoptable
+		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and adoptMarks
 
 		for own key,value of self.attributes
 			continue if key == 'id' and idattr
