@@ -441,16 +441,18 @@ extend class Element
 Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
 
-# Returns the element of the reference `name` (`<div$name>`) of `owner`.
-# `place` is the node that the render places the element under. During an
+# Returns the element of the reference `name` (`<div$name>`) of `owner`, with
+# `up` as its parent in the render tree. `place` is the node that a detached
+# element is placed under; for other elements, `up` is the place. During an
 # adoption, the getter of the reference takes the server element there.
-export def getReference owner, name, place
-	return owner[name] unless claim.depth
-	claim.reference(owner,name,place)
+export def getReference owner, name, up, place
+	let el = claim.depth ? claim.reference(owner,name,place or up) : owner[name]
+	el.##up = up
+	return el
 
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
-export def createElement name, parent, flags, text, style, place
+export def createElement name, parent, flags, text, place
 	return claim.element(name,parent,flags,text,place,no) if claim.depth
 	makeElement(name,parent,flags,text)
 
@@ -523,7 +525,7 @@ extend class SVGSVGElement
 				innerHTML = value.content
 		return
 
-export def createSVGElement name, parent, flags, text, ctx, place
+export def createSVGElement name, parent, flags, text, place
 	return claim.element(name,parent,flags,text,place,yes) if claim.depth
 	makeSVGElement(name,parent,flags,text)
 
@@ -594,7 +596,7 @@ def getCustomDescriptors el, klass
 	return props
 
 # Registry
-export def createComponent name, parent, flags, text, ctx, place
+export def createComponent name, parent, flags, text, place
 	return claim.component(name,parent,flags,text,place) if claim.depth
 	makeComponent(name,parent,flags,text)
 
@@ -654,7 +656,7 @@ Object.assign(claimDOM,{
 	builtins: supportsCustomizedBuiltInElements
 })
 
-export def createDynamic value, parent, flags, text, style, place
+export def createDynamic value, parent, flags, text, place
 	if value == null or value == undefined
 		if claim.depth
 			let node = claim.place(parent or place,null)
@@ -666,7 +668,7 @@ export def createDynamic value, parent, flags, text, style, place
 	elif value.#isRichElement
 		return value
 	else
-		return createComponent(value,parent,flags,text,style,place)
+		return createComponent(value,parent,flags,text,place)
 
 export def getTagType name, klass
 	# TODO follow same structure as ssr TYPES

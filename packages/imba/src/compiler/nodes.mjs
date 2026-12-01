@@ -17857,7 +17857,6 @@ class Tag extends TagLike {
       fragment && !this.option("detached") ? fragment.tvar() : "null",
       this._className || "null",
       "null",
-      this._styleName ? this._styleName.c() : "null",
     ];
 
     // if @asset
@@ -17921,8 +17920,9 @@ class Tag extends TagLike {
     }
 
     // A tag that is created detached (an `if` branch, a keyed list item, a
-    // tag that a method returns) also gets the node it is placed under.
-    // The runtime uses it to adopt the server node at that place.
+    // tag that a method returns) also gets the node it is placed under, as
+    // the fifth argument. The runtime uses it to adopt the server node at
+    // that place.
     let place = null;
     if (
       params[1] == "null" &&
@@ -17936,7 +17936,7 @@ class Tag extends TagLike {
       } else if (fragment && this.option("detached")) {
         place = fragment.tvar();
       }
-      if (place && !this.option("reference")) params[5] = place;
+      if (place && !this.option("reference")) params[4] = place;
     }
 
     var ctor = M(
@@ -17953,36 +17953,42 @@ class Tag extends TagLike {
       this.set({ ctor: ctor });
       // ctor = OP('=',OP('.',scope__.context,option(:reference)),LIT(ctor)).c()
       ctor = OP(".", this.scope__().context(), this.option("reference")).c();
-      // The render gives the node that the reference element is placed under.
-      // The getter of the reference makes the element; adoption of server
-      // HTML takes the server element at that place.
+      // getReference returns the element of the getter and sets `par` as its
+      // parent in the render tree. A detached reference element also gives
+      // the node that it is placed under. Adoption of server HTML takes the
+      // server element at that place.
       place = par != "null" ? par : place;
       if (place && !STACK.tsc()) {
+        let args = [
+          this.scope__().context().c(),
+          "'" + helpers.toValidIdentifier(this.option("reference").c()) + "'",
+          par,
+        ];
+        if (par == "null") args.push(place);
         ctor =
-          "" +
+          "(" +
+          this.tvar() +
+          "=" +
           this.runtime().getReference +
           "(" +
-          this.scope__().context().c() +
-          ",'" +
-          helpers.toValidIdentifier(this.option("reference").c()) +
-          "'," +
-          place +
+          args.join(",") +
+          "))";
+      } else {
+        ctor =
+          "(" +
+          this.tvar() +
+          "=" +
+          ctor +
+          "," +
+          this.tvar() +
+          "[" +
+          this.gsym("##up") +
+          "]=" +
+          par +
+          "," +
+          this.tvar() +
           ")";
       }
-      ctor =
-        "(" +
-        this.tvar() +
-        "=" +
-        ctor +
-        "," +
-        this.tvar() +
-        "[" +
-        this.gsym("##up") +
-        "]=" +
-        par +
-        "," +
-        this.tvar() +
-        ")";
 
       let decl = this.option("tagdeclbody");
 

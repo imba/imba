@@ -3,5 +3,5 @@
 export def createElement name, parent, flags, text
 	return
 
-export def getReference owner, name, place
+export def getReference owner, name, up, place
 	owner[name]

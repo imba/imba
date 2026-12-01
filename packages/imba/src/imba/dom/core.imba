@@ -1054,10 +1054,13 @@ getTagType('')
 getTagType('HTML')
 getTagType('SVG')
 
-# Returns the element of the reference `name` (`<div$name>`) of `owner`.
-# `place` is the node that the render places the element under.
-export def getReference owner, name, place
-	owner[name]
+# Returns the element of the reference `name` (`<div$name>`) of `owner`, with
+# `up` as its parent in the render tree. `place` is the node that a detached
+# element is placed under.
+export def getReference owner, name, up, place
+	let el = owner[name]
+	el.##up = up
+	return el
 
 export def createElement name, parent, flags, text
 	# struggling with this thing here
