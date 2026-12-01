@@ -482,8 +482,9 @@ export class Comment < Node
 		self.value = value
 
 	get outerHTML
-		# Data with `-->` or `--!>` would end the comment early.
-		"<!--{String(self.value ?? '').replace(/--(!?>)/g,'- -$1')}-->"
+		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
+		let data = String(self.value ?? '').replace(/--(!?>)/g,'- -$1').replace(/^-?>/,' $&')
+		"<!--{data}-->"
 
 	def toString
 		if self.tag and self.tag.toNodeString
