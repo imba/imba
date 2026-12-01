@@ -1,0 +1,1 @@
+The `rendered` hook of a component now runs only in the browser, as `mount` does. Before, a server render called `rendered` after each `render`, so code in `rendered` that reads the layout, measures elements or sets the focus ran on the server, where elements have no layout. Code that must change the server HTML of a component goes in `render`.

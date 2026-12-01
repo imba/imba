@@ -539,7 +539,7 @@ declare namespace imba {
         unmount(): any;
 
         /**
-         * @summary Called after render
+         * @summary Called after each render in the browser. A server render does not call it.
          * @lifecycle
          * @abstract
          */
