@@ -49,4 +49,14 @@ check "writeHTML sets the adoption marks back when the HTML throws" do
 	let html = String(<wh-page>)
 	assert.equal html.indexOf('data-ssr'), -1, html
 
+check "writeHTML with adoptable escapes adjacent script texts as one string" do
+	let a = 'let s = "</scr'
+	let b = 'ipt>"'
+	let script = <script>
+		a
+		b
+	let html = imba.writeHTML(script, adoptable: yes).html
+	assert.equal html.indexOf('</script'), html.length - '</script>'.length, html
+	assert.equal html.indexOf('<!--|-->'), -1, html
+
 process.exit(1) if failed

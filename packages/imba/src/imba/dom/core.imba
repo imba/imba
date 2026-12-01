@@ -538,8 +538,6 @@ export def writeHTML node, o = {}
 def adoptableHTML el
 	let o = ""
 	let textBefore = no
-	# the browser reads the content of these elements as text: no comments
-	let raw = textOnlyElements[el.nodeName]
 	for item in el.childNodes
 		let str = null
 		if typeof item == 'string'
@@ -549,9 +547,6 @@ def adoptableHTML el
 		elif item isa Text
 			str = String(item.textContent ?? '')
 		if str !== null
-			if raw
-				o += escapeTextContent(str,el.nodeName)
-				continue
 			if str === ''
 				o += '<!--|-->'
 				textBefore = no
@@ -678,7 +673,8 @@ export class Element < Node
 		if self.textContent != undefined
 			return escapeTextContent(self.textContent,self.nodeName)
 
-		if adoptMarks
+		# the browser reads the content of these elements as text: no marks
+		if adoptMarks and !textOnlyElements[self.nodeName]
 			return adoptableHTML(self)
 
 		# Adjacent text children are escaped as one string:
