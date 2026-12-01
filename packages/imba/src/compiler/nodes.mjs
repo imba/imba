@@ -5538,7 +5538,7 @@ class Root extends Code {
       let scope = use._lookupScope;
       let variable = null;
       while (scope) {
-        if (scope._varmap.hasOwnProperty(name)) {
+        if (name in scope._varmap) {
           variable = scope._varmap[name];
           break;
         }
@@ -11326,7 +11326,13 @@ class PushAssign extends Assign {
   }
 
   js(o) {
-    return "" + this._left.c() + ".push(" + this._right.c() + ")";
+    return (
+      "" +
+      this._left.c() +
+      ".push(" +
+      this._right.c({ expression: true }) +
+      ")"
+    );
   }
 
   consume(node) {
@@ -13721,6 +13727,11 @@ class If extends ControlFlow {
         alt = this._alt = null;
         if (this._test instanceof EnvFlag) {
           this._preunwrap = true;
+          // The unwrapped body lands in the enclosing block, so the numbered
+          // names of its scope come from the counters of the enclosing scope.
+          if (scop && scop._parent) {
+            scop._counters = scop._parent._counters;
+          }
         }
       } else if (this._pretest === false) {
         this.loc(); // cache location before removing body
@@ -13757,9 +13768,10 @@ class If extends ControlFlow {
       return false;
     }
 
-    let taken = up._unwrappedNames || (up._unwrappedNames = {});
+    // The keys are variable names, so the map has no prototype.
+    let taken = up._unwrappedNames || (up._unwrappedNames = Object.create(null));
     for (let name of names) {
-      if (taken[name] || (up._varmap && up._varmap.hasOwnProperty(name))) {
+      if (taken[name] || (up._varmap && name in up._varmap)) {
         return true;
       }
     }
@@ -16491,6 +16503,12 @@ class TagLike extends Node {
       return this;
     }
 
+    // the result list of a loop whose body ends with this tag
+    if (node instanceof PushAssign) {
+      node.register(this);
+      return new PushAssign(node.op(), node._left, this);
+    }
+
     if (node instanceof Assign) {
       return OP(node.op(), node._left, this);
     } else if (node instanceof VarDeclaration) {
@@ -17287,9 +17305,10 @@ class Tag extends TagLike {
         err = "Named tags are only allowed inside render method";
       }
 
+      // The tag gets no getter for this reference, so the compiled code
+      // would read an element without its classes and content.
       if (err) {
-        // FIXME should actually classify as error
-        this.warn(err, { loc: this._options.reference });
+        this.error(err, { loc: this._options.reference });
       }
     }
 
@@ -19079,6 +19098,11 @@ class Tag extends TagLike {
           "" + this.tvar() + this.domCall("close") + "(" + this.dvar() + ")",
         );
       } else {
+        // The code above makes the variable of the own render context only
+        // where it sets it, so a tag without such a context passes none.
+        let context = this._tagvars[InternalPrefixes.C]
+          ? "," + this.owncvar()
+          : "";
         foot.push(
           "" +
             this.bvar() +
@@ -19088,8 +19112,7 @@ class Tag extends TagLike {
             this.tvar() +
             ".setup(" +
             this.dvar() +
-            "," +
-            this.owncvar() +
+            context +
             ")",
         );
         foot.push(
@@ -20596,7 +20619,9 @@ class Scope {
     this._closure = this;
     this._virtual = false;
     this._counter = 0;
-    this._varmap = {};
+    // The keys are variable names, so the map has no prototype: a name such
+    // as `hasOwnProperty` or `__proto__` is a key as other names are.
+    this._varmap = Object.create(null);
     this._ampermap = {};
     this._counters = {};
     this._varpool = [];
@@ -20840,7 +20865,7 @@ class Scope {
     name = AST.sym(name);
 
     // also look at outer scopes if this is not closed?
-    var existing = this._varmap.hasOwnProperty(name) && this._varmap[name];
+    var existing = name in this._varmap && this._varmap[name];
 
     if (existing) {
       if (decl && existing.type() != "global") {
@@ -20947,7 +20972,7 @@ class Scope {
     this._lookups || (this._lookups = {});
     var ret = null;
     name = AST.sym(name);
-    if (this._varmap.hasOwnProperty(name)) {
+    if (name in this._varmap) {
       ret = this._varmap[name];
     } else {
       ret = this._parent && this._parent.lookup(name);
@@ -21231,7 +21256,7 @@ class RootScope extends Scope {
 
   lookup(name) {
     name = AST.sym(name);
-    if (this._varmap.hasOwnProperty(name)) {
+    if (name in this._varmap) {
       return this._varmap[name];
     }
   }
@@ -21418,7 +21443,7 @@ class IsolatedFunctionScope extends FunctionScope {
     this._lookups || (this._lookups = {});
     var ret = null;
     name = AST.sym(name);
-    if (this._varmap.hasOwnProperty(name)) {
+    if (name in this._varmap) {
       ret = this._varmap[name];
     } else {
       ret = this.parent() && this.parent().lookup(name);

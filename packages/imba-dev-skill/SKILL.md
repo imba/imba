@@ -37,6 +37,7 @@ These are the mistakes AI assistants make most often with Imba:
 | `css bg:{cond ? 'blue' : 'red'}` | `<el .active=cond>` + `css .active bg:blue` | Use flag toggling for conditional CSS |
 | `<el[w:(progress + '%')]>` | `<el[w:{progress}%]>` | Use `{}` interpolation inside bracket CSS shorthand for dynamic CSS values |
 | `<.tile-bg$bg>` | `<$bg.tile-bg>` | Element refs/names like `$bg` must come before classes, flags, and inline styles. `<$bg.tile-bg>` defaults to a `div`; use `<some-name$bg.tile-bg>` only when you need a specific tag type. |
+| `<$label>` inside a dynamic parent (`<{expr}>`), inside a loop, with `key=`, or outside `render` | Move the element, or give it the class `.$label` (`<div.$label>`) | The compiler gives an error in these places: the tag gets no getter for the named element. The class keeps CSS selectors such as `$label` working. |
 | `pos:relative inset:auto` | `pos:relative t:auto r:auto b:auto l:auto` | `inset:*` is an absolute-positioning shorthand in Imba CSS and adds `position:absolute` in addition to `top:.., left:..`. So for fixed or relative, add the `pos:fixed/relative` _after_ `inset` |
 | `.h1 .stroke` when `.stroke` is inside a nested component | `.h1 * .stroke` | `*` pierces nested component CSS scope while keeping the parent selector scoped |
 | importing a tag | just use it | Tags are globally scoped |

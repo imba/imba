@@ -1,0 +1,1 @@
+The `setup` call of a child tag passes a render context as its second argument only when the tag has one: a dynamic tag (`<{expr}>`) or a keyed tag. Before, the compiled code of each other child component, and of each element that holds a slot, passed a variable that it declared and never set, so `setup` got `undefined` as its second argument. These tags now get `setup(flags)`.
