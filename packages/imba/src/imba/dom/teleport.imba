@@ -47,7 +47,7 @@ class TeleportHook < Component
 
 	def #afterVisit
 		if mounted? and #slot and !#slot.parentNode
-			#slot.#insertInto(target)
+			#slot.#insertInto(domTarget)
 
 	def mount
 		for [name,handler,o] in #listeners
