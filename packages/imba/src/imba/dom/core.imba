@@ -73,9 +73,11 @@ export const CUSTOM_TYPES = {}
 # The types of the tags that defineTag defined, by tag name and by element name.
 const TYPES = {}
 
-# The element class for each tag name that createElement resolved.
-# defineTag removes the entries of the names that it defines.
-const ELEMENT_CLASSES = {}
+# The element class of each tag name of the schema and of each defined tag,
+# after createElement resolved the name. defineTag removes the entries of the
+# names that it defines. It has no prototype, so that a name such as
+# `constructor` finds no member of Object.
+const ELEMENT_CLASSES = Object.create(null)
 
 # The classes of this file that implement a DOM interface, by interface name.
 const SERVER_CLASSES = {}
@@ -323,7 +325,12 @@ export class Document
 		#location ||= new Location('http://localhost/')
 
 	def createElement name
-		let ctor = ELEMENT_CLASSES[name] ||= getTagType(name)
+		let ctor = ELEMENT_CLASSES[name]
+		unless ctor
+			ctor = getTagType(name)
+			# An unknown name gets HTMLElement. It is not kept, because there
+			# is no limit to the number of unknown names.
+			ELEMENT_CLASSES[name] = ctor if TYPES[name] or ELEMENTS[name]
 		let el = new ctor(name)
 		el.nodeName = name
 		return el
@@ -457,10 +464,16 @@ const contextHandler =
 # Collects the HTML that the #writeHTML methods of the nodes append to `html`.
 export class HTMLWriter
 	html = ''
+	# Yes when the HTML gets the adoption marks (`writeHTML` or `renderStream`
+	# with `adoptable: yes`). A String call makes a writer without them.
+	adoptable = no
 	# The last ` data-ssr` number, and the number of open elements.
 	# The number starts again for each element at depth 0.
 	ids = 0
 	depth = 0
+	# The ` data-ssr` number of each component that has slot content, which
+	# SlotStart writes.
+	slotIds = null
 	# renderStream sets `deferred` to the components that render later. The
 	# writer stops at the first one (`stop`), and `frames` keeps the open
 	# nodes around it, innermost first, to go on from (see writeChildren).
@@ -640,10 +653,6 @@ export class Text < Node
 	def #writeHTML out, parentName
 		out.html += escapeTextContent(self.textContent,parentName)
 
-# Yes while `writeHTML` or a slice of `renderStream` writes HTML with the
-# adoption marks.
-let adoptMarks = no
-
 export class Comment < Node
 
 	def constructor value
@@ -668,39 +677,56 @@ class SlotStart < Comment
 		#slot = slot
 
 	get outerHTML
-		let slot = #slot
-		let id = slot.##up..#adoptId
-		return '' unless adoptMarks and id
-		let name = slot.#slotName
-		"<!--[{id}{name == '__' ? '' : '.' + name}-->"
+		''
 
-# Called by fragments for slot content. The start writes HTML only when
-# `writeHTML` writes the adoption marks, so a render can come before that call.
+	def #writeHTML out, parentName
+		let slot = #slot
+		let id = out.slotIds..get(slot.##up)
+		return unless id
+		let name = slot.#slotName
+		out.html += "<!--[{id}{name == '__' ? '' : '.' + name}-->"
+
+# Called by fragments for slot content. The start writes HTML only into a
+# writer with the adoption marks, so a render can come before that write.
 export def createSlotStart slot
 	new SlotStart(slot)
 
 ###
-Gives the HTML of `node` in an object: {html}. The HTML is the text of
-`String(node)`. With `adoptable: yes`, the HTML also has the adoption marks,
-which `adopt` of `imba/adopt` reads in the browser. The `adoptable` option is
-experimental, as `imba/adopt` is.
+Gives the HTML of `node` in an object: {html}. For an element, the HTML is the
+text of `String(node)`. With `adoptable: yes`, the HTML also has the adoption
+marks, which `adopt` of `imba/adopt` reads in the browser. The `adoptable`
+option is experimental, as `imba/adopt` is.
 ###
 export def writeHTML node, o = {}
-	let outside = adoptMarks
-	adoptMarks = !!o.adoptable
-	try
-		return {html: String(node)}
-	finally
-		adoptMarks = outside
+	let out = new HTMLWriter
+	out.adoptable = !!o.adoptable
+	writeNode(node,out,null)
+	return {html: out.html}
 
 # Renders a component that renderStream deferred, before a writer writes it.
 def renderDeferred comp
 	serverSlice.deferred.delete(comp)
 	let prev = serverSlice.current
 	serverSlice.current = comp
-	comp.commit!
-	serverSlice.current = prev
+	try
+		comp.commit!
+	finally
+		serverSlice.current = prev
 	return
+
+# Appends the HTML of `node` to `out.html` with its #writeHTML method. A
+# component that renderStream deferred renders first, or the writer of
+# renderStream stops at it.
+def writeNode node, out, parentName
+	let later = serverSlice.deferred
+	if later and later.has(node)
+		if out.deferred === later
+			# renderStream renders this component, then goes on from here
+			out.stop = node
+			return
+		# another writer (a String call in a render) needs the content now
+		renderDeferred(node)
+	node.#writeHTML(out,parentName)
 
 # Appends the children of `el` from index `from` to `out.html`. With adoption
 # markers, a Text node that follows another Text node, or that is empty, gets
@@ -712,9 +738,8 @@ def writeChildren el, out, from
 	let nodes = el.childNodes
 	let len = nodes.length
 	let i = from
-	let write
 	# the browser reads the content of these elements as text: no marks
-	unless adoptMarks and !textOnlyElements[name]
+	unless out.adoptable and !textOnlyElements[name]
 		# Adjacent text children are escaped as one string:
 		# in a script or a style, each of them can hold a part of an end tag.
 		let text = ""
@@ -730,8 +755,8 @@ def writeChildren el, out, from
 				if text
 					out.html += escapeTextContent(text,name)
 					text = ""
-				if write = item.#writeHTML
-					write.call(item,out,name)
+				if item.#writeHTML
+					writeNode(item,out,name)
 					if out.stop
 						out.frames.push({node: el, next: i, depth: out.depth, end: ''})
 						return
@@ -760,8 +785,8 @@ def writeChildren el, out, from
 			out.html += escapeTextContent(str,name)
 		elif item
 			textBefore = no
-			if write = item.#writeHTML
-				write.call(item,out,name)
+			if item.#writeHTML
+				writeNode(item,out,name)
 				if out.stop
 					out.frames.push({node: el, next: i, depth: out.depth, end: ''})
 					return
@@ -771,6 +796,10 @@ def writeChildren el, out, from
 
 # Shared by all elements that have no attributes. setAttribute replaces it.
 const NO_ATTRIBUTES = Object.freeze({})
+
+# The key of the class names of an element as one string. A `#name` field has
+# the key `Symbol.for('#name')`, which a field of a tag can also have.
+const CLASS_TEXT = Symbol('classText')
 
 export class Element < Node
 
@@ -785,12 +814,13 @@ export class Element < Node
 		console.warn 'Element#emit not supported on node'
 		return
 
-	# The class names are one string (#cls) until code reads classList.
+	# The class names are one string (CLASS_TEXT) until code reads classList.
 	# Then the DOMTokenList holds them.
 	get classList
 		unless ##classList
-			##classList = new DOMTokenList(self, #cls ? #cls.split(' ') : [])
-			#cls = null
+			let text = self[CLASS_TEXT]
+			##classList = new DOMTokenList(self, text ? text.split(' ') : [])
+			self[CLASS_TEXT] = null
 		##classList
 
 	get style
@@ -896,24 +926,18 @@ export class Element < Node
 
 	get innerHTML
 		return #innerHTML if #innerHTML
+		# a component that renderStream deferred renders before its children are read
+		renderDeferred(self) if serverSlice.deferred..has(self)
 		let out = new HTMLWriter
 		self.#writeInner(out)
 		out.html
 
 	get outerHTML
 		let out = new HTMLWriter
-		self.#writeHTML(out,null)
+		writeNode(self,out,null)
 		out.html
 
 	def #writeHTML out, parentName
-		let later = serverSlice.deferred
-		if later and later.has(self)
-			if out.deferred === later
-				# renderStream renders this component, then goes on from here
-				out.stop = self
-				return
-			# another writer (a String call in a render) needs the content now
-			renderDeferred(self)
 		self.#writeElement(out)
 
 	# Appends the HTML of the children to `out.html`.
@@ -933,20 +957,22 @@ export class Element < Node
 		let typ = self.nodeName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
-		let cls = ##classList ? ##classList.toString! : (#cls ? #cls.trim! : '')
+		let text = self[CLASS_TEXT]
+		let cls = ##classList ? ##classList.toString! : (text ? text.trim! : '')
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
 			self.dehydrate!
 
-		let adoptable = adoptMarks
-		#adoptId = null
+		let adoptable = out.adoptable
+		let adoptId = 0
 		if adoptable
 			out.ids = 0 if out.depth == 0
 			if self.__slots
 				for own name,slot of self.__slots
 					if slot and slot.parentNode
-						#adoptId = ++out.ids
+						adoptId = ++out.ids
+						(out.slotIds ||= new Map).set(self,adoptId)
 						break
 
 		if nativeType
@@ -958,7 +984,7 @@ export class Element < Node
 		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
 		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
 		if adoptable
-			out.html += ' data-ssr="' + #adoptId + '"' if #adoptId
+			out.html += ' data-ssr="' + adoptId + '"' if adoptId
 			# `imba.adopt` keeps this content when the browser sets a value with the same hash
 			out.html += ' data-ssr-h="' + hashString(String(#innerHTML)) + '"' if #innerHTML
 
@@ -1016,14 +1042,15 @@ export class Element < Node
 		return null
 
 	get className
-		##classList ? ##classList.toString() : (#cls ? #cls.trim() : '')
+		let text = self[CLASS_TEXT]
+		##classList ? ##classList.toString() : (text ? text.trim() : '')
 
 	# The value becomes a string, as in the browser: `null` gives the class name "null".
 	set className value
 		if ##classList
 			##classList.classes = String(value).split(' ')
 		else
-			#cls = String(value)
+			self[CLASS_TEXT] = String(value)
 
 	def log ...params
 		console.log(...params)
@@ -1322,14 +1349,17 @@ export class KeyboardEvent < UIEvent
 export class CustomEvent < Event
 
 ### Geometry ###
+# As in browsers, the coordinates are numbers, and the `from` methods read null
+# as an empty object.
 export class DOMPoint
 	def constructor x = 0, y = 0, z = 0, w = 1
-		self.x = x
-		self.y = y
-		self.z = z
-		self.w = w
+		self.x = Number(x)
+		self.y = Number(y)
+		self.z = Number(z)
+		self.w = Number(w)
 
-	static def fromPoint o = {}
+	static def fromPoint o
+		o ??= {}
 		new self(o.x,o.y,o.z,o.w)
 
 	def toJSON
@@ -1338,12 +1368,13 @@ export class DOMPoint
 # A width or height below zero puts `left` or `top` on the other side of `x` or `y`.
 export class DOMRect
 	def constructor x = 0, y = 0, width = 0, height = 0
-		self.x = x
-		self.y = y
-		self.width = width
-		self.height = height
+		self.x = Number(x)
+		self.y = Number(y)
+		self.width = Number(width)
+		self.height = Number(height)
 
-	static def fromRect o = {}
+	static def fromRect o
+		o ??= {}
 		new self(o.x,o.y,o.width,o.height)
 
 	get left
@@ -1540,23 +1571,21 @@ export def defineTag name, klass, options = {}
 ###
 Renders the node that `create` returns in slices of `o.budget` ms (default 5),
 and calls `write` with its HTML in document order. A component that would
-render after the end of a slice renders in a later slice. Between two slices
-this awaits `o.pause` (default: setImmediate), so that other work on the event
-loop can run. When `write` returns a promise (for example to wait for a
-socket), the next slice waits for it. With `adoptable: yes`, the HTML has the
-adoption marks, as in `writeHTML`. The chunks together are the HTML that
-`writeHTML` gives with the same option, when no render uses state that a later
-render changes. Returns {slices, longest, first, total} in ms.
+render after the end of a slice renders in a later slice. After a slice that
+is past its deadline, this awaits `o.pause` (default: setImmediate), so that
+other work on the event loop can run. When `write` returns a promise (for
+example to wait for a socket), the next slice also waits for it. With
+`adoptable: yes`, the HTML has the adoption marks, as in `writeHTML`. The
+chunks together are the HTML that `writeHTML` gives with the same option, when
+no render uses state that a later render changes. Returns {slices, longest,
+first, total} in ms.
 ###
 export def renderStream create, write, o = {}
 	let budget = o.budget ?? 5
 	let pause = o.pause or do new Promise(do(resolve) global.setImmediate(resolve))
-	# Other renders can run between two slices. Each slice sets the adoption
-	# marks of this render, and at its end sets the value from before again.
-	let adoptable = !!o.adoptable
-	let outside = no
 	let deferred = new Set
 	let out = new HTMLWriter
+	out.adoptable = !!o.adoptable
 	out.deferred = deferred
 	out.frames = []
 	let t0 = global.performance.now!
@@ -1567,20 +1596,22 @@ export def renderStream create, write, o = {}
 	let longest = 0
 	let first = null
 
+	# A slice can start in a slice of another renderStream, for example in its
+	# `create`. At its end, the slice sets the values of that slice again.
+	let outer = null
+
 	let startSlice = do
 		sliceStart = global.performance.now!
 		deadline = sliceStart + budget
-		outside = adoptMarks
-		adoptMarks = adoptable
+		outer = {active: serverSlice.active, deadline: serverSlice.deadline, deferred: serverSlice.deferred}
 		serverSlice.active = inSlice = yes
 		serverSlice.deadline = deadline
 		serverSlice.deferred = deferred
 
 	let endSlice = do
 		return unless inSlice
-		serverSlice.active = inSlice = no
-		serverSlice.deferred = null
-		adoptMarks = outside
+		inSlice = no
+		Object.assign(serverSlice,outer)
 		longest = Math.max(longest, global.performance.now! - sliceStart)
 
 	# A promise from `write` that the next slice waits for.
@@ -1595,15 +1626,20 @@ export def renderStream create, write, o = {}
 	startSlice!
 	try
 		let root = create!
-		root.#writeHTML(out,null)
+		writeNode(root,out,null)
 		while out.stop
 			let comp = out.stop
 			out.stop = null
 			send!
-			if waiting or global.performance.now! > deadline
+			let late = global.performance.now! > deadline
+			if waiting or late
 				endSlice!
-				await (waiting or pause!)
-				waiting = null
+				if waiting
+					await waiting
+					waiting = null
+				# A promise from write can be fulfilled already, and then
+				# no other work runs before the next slice.
+				await pause! if late
 				slices++
 				startSlice!
 			renderDeferred(comp) if deferred.has(comp)

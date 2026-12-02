@@ -253,7 +253,8 @@ export default class Bundle < Component
 		esoptions = {
 			entryPoints: entryPoints
 			bundle: o.bundle === false ? false : true
-			define: o.define
+			# Presets share their define map, and each bundle adds its own values.
+			define: Object.assign({},o.define)
 			platform: nodeish? ? 'node' : 'browser'
 			format: o.format or 'esm'
 			outfile: o.outfile
@@ -403,10 +404,10 @@ export default class Bundle < Component
 		defines["globalThis.IMBA_ENV_PROD"] ||= String(production?)
 		defines["globalThis.IMBA_ENV_DEBUG"] ||= String(!production? and run?)
 
-		if nodeish? and esm?
-			# Bundled CommonJS code calls `require`, and ES modules have none. So each
-			# node ES module output gets one, also the output of a nested bundle such
-			# as a `?nodeweb` render bundle.
+		if nodeish? and esm? and (main? or nodeweb?)
+			# Bundled CommonJS code calls `require`, and ES modules have none. A
+			# nodeweb bundle bundles its packages, so it gets one also when another
+			# bundle imports it.
 			esoptions.banner.js += '\nimport { createRequire as $require$ } from "module"; let require = $require$(import.meta.url);'
 
 		if program.dotvars
@@ -1726,7 +1727,7 @@ export default class Bundle < Component
 			if !built? and !program.keep and !program.tmpdir and buildInside
 				cleanOutDir!
 
-			if !built? and program.tmpdir and node? and program.nodeModulesPath
+			if !built? and program.tmpdir and nodeish? and program.nodeModulesPath
 				try
 					nfs.symlinkSync(program.nodeModulesPath,np.resolve(program.tmpdir,'node_modules'),'dir')
 				catch e

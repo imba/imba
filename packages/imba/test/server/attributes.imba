@@ -136,6 +136,16 @@ check "classList holds the class names that className set" do
 	assert.equal el.className, 'b c'
 	assert.equal String(el), '<div class="b c"></div>'
 
+tag cls-field
+	def build
+		#cls = new Set(['field'])
+	<self.box> "ok"
+
+check "a tag can have a field named #cls" do
+	let el = <cls-field>
+	assert.equal String(el), '<cls-field class="_ssr_ box">ok</cls-field>'
+	assert.ok el.#cls isa Set, String(el.#cls)
+
 check "elements without attributes share one empty object until an attribute is set" do
 	let a = <div>
 	let b = <span>
