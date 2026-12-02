@@ -1135,14 +1135,17 @@ export class KeyboardEvent < UIEvent
 export class CustomEvent < Event
 
 ### Geometry ###
+# As in browsers, the coordinates are numbers, and the `from` methods read null
+# as an empty object.
 export class DOMPoint
 	def constructor x = 0, y = 0, z = 0, w = 1
-		self.x = x
-		self.y = y
-		self.z = z
-		self.w = w
+		self.x = Number(x)
+		self.y = Number(y)
+		self.z = Number(z)
+		self.w = Number(w)
 
-	static def fromPoint o = {}
+	static def fromPoint o
+		o ??= {}
 		new self(o.x,o.y,o.z,o.w)
 
 	def toJSON
@@ -1151,12 +1154,13 @@ export class DOMPoint
 # A width or height below zero puts `left` or `top` on the other side of `x` or `y`.
 export class DOMRect
 	def constructor x = 0, y = 0, width = 0, height = 0
-		self.x = x
-		self.y = y
-		self.width = width
-		self.height = height
+		self.x = Number(x)
+		self.y = Number(y)
+		self.width = Number(width)
+		self.height = Number(height)
 
-	static def fromRect o = {}
+	static def fromRect o
+		o ??= {}
 		new self(o.x,o.y,o.width,o.height)
 
 	get left
