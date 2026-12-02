@@ -1726,7 +1726,7 @@ export default class Bundle < Component
 			if !built? and !program.keep and !program.tmpdir and buildInside
 				cleanOutDir!
 
-			if !built? and program.tmpdir and node? and program.nodeModulesPath
+			if !built? and program.tmpdir and nodeish? and program.nodeModulesPath
 				try
 					nfs.symlinkSync(program.nodeModulesPath,np.resolve(program.tmpdir,'node_modules'),'dir')
 				catch e

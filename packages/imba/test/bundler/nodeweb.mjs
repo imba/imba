@@ -28,12 +28,17 @@ const files = {
 	'node_modules/pkg-bundled/index.js': "exports.value = 'bundled-code'\n",
 	'node_modules/pkg-external/package.json': pkg('pkg-external'),
 	'node_modules/pkg-external/index.js': "exports.value = 'external-code'\n",
+	// The bundle loads this package at run time, with a name that the build cannot see.
+	'node_modules/pkg-plugin/package.json': pkg('pkg-plugin'),
+	'node_modules/pkg-plugin/index.js': "exports.value = 'plugin-code'\n",
+	'loader.cjs': "module.exports = (name) => require(name).value\n",
 	'main.imba': [
 		"import {value as webOrNode} from './web-or-node'",
 		"import {value as nodeOrDefault} from './node-or-default'",
 		"import {value as nodewebOrWeb} from './nodeweb-or-web'",
 		"import {value as bundled} from 'pkg-bundled'",
 		"import {value as external} from 'pkg-external?external'",
+		"import load from './loader.cjs'",
 		"",
 		"tag app-page",
 		"\t<self> <p> window.location.pathname",
@@ -46,7 +51,7 @@ const files = {
 		"\tfiles: [webOrNode, nodeOrDefault, nodewebOrWeb]",
 		"\thtml: render!",
 		"\tenv: [process.env.APP_NAME, process.env.APP_PUBLIC_KEY, process.env.APP_SECRET_KEY, process.env.HOME, process.env.NODE_ENV]",
-		"\tpackages: [bundled, external]",
+		"\tpackages: [bundled, external, load('pkg-plugin')]",
 		"})",
 		"",
 	].join('\n'),
@@ -107,7 +112,7 @@ test('env values follow the rule of a browser build', () => {
 })
 
 test('the dependencies are bundled, and an import with ?external stays external', () => {
-	assert.deepStrictEqual(out.packages, ['bundled-code', 'external-code'])
+	assert.deepStrictEqual(out.packages, ['bundled-code', 'external-code', 'plugin-code'])
 	assert.ok(code.includes('bundled-code'), 'pkg-bundled is not in the bundle')
 	assert.ok(!code.includes('external-code'), 'pkg-external is in the bundle')
 	assert.match(code, /from\s*["']pkg-external["']/)
