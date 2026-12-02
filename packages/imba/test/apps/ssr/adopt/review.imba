@@ -393,6 +393,7 @@ describe "keyed fragments in a slot" do
 describe "the content of an svg from src" do
 	test "with the server HTML, the adoption keeps the svg content and has no repair" do
 		let r = await result('svg-server')
+		eq r.svg, '<path d="M0 0"></path>'
 		eq r.sameNodes, yes
 		eq r.created, 0
 		eq r.innerHTMLWrites, 0
