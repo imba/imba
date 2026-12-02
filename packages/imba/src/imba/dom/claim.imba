@@ -545,8 +545,8 @@ def keepHTML set
 			claimNote('html',this,"innerHTML={JSON.stringify(str.slice(0,24))}",this.firstChild)
 		set.call(this,value)
 
-# Replaces the setters of KEEP, INPUTS, `setAttribute` and `innerHTML` while a
-# claim runs.
+# Replaces the setters of KEEP, INPUTS, `setAttribute`, `setAttributeNS` and
+# `innerHTML` while a claim runs.
 def claimPatch
 	return if patches or !global.Element
 	patches = []
@@ -563,6 +563,13 @@ def claimPatch
 	proto.setAttribute = do(name,value)
 		return if this.##claimAt !== undefined and this.getAttribute(name) === String(value)
 		setAttribute.call(this,name,value)
+	let setAttributeNS = proto.setAttributeNS
+	patches.push([proto,'setAttributeNS',Object.getOwnPropertyDescriptor(proto,'setAttributeNS')])
+	proto.setAttributeNS = do(ns,name,value)
+		# `name` can have a prefix, such as `xlink:href`
+		let local = name.slice(name.indexOf(':') + 1)
+		return if this.##claimAt !== undefined and this.getAttributeNS(ns,local) === String(value)
+		setAttributeNS.call(this,ns,name,value)
 	let html = Object.getOwnPropertyDescriptor(proto,'innerHTML')
 	if html and html.set
 		patches.push([proto,'innerHTML',html])

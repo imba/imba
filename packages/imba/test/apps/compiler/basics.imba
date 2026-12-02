@@ -304,6 +304,27 @@ test 'predicate calls with arguments and writes stay plain in tsc mode' do
 		assert res.js.indexOf(part) >= 0
 	assert res.js.indexOf('ΦREAD') == -1
 
+test 'class= and a name of the attribute table set an attribute in tsc mode' do
+	let code = '''
+	tag app-x
+	let a = <td colspan=2>
+	let b = <input readonly=yes>
+	let c = <meta property='og:title'>
+	let d = <div.a class='badge'>
+	let e = <app-x class='b'>
+	let f = <td colSpan=2>
+	'''
+	let res = imbac.compile(code,sourcePath: 'attributes.imba', platform: 'tsc')
+	for part in [
+		"τT.setAttribute('colspan',String(2));"
+		"τT2.setAttribute('readonly',String(true));"
+		"τT3.setAttribute('property',String('og:title'));"
+		"τT4.setAttribute('class',String('badge'));"
+		"τT5.setAttribute('class',String('b'));"
+		"τT6.colSpan=2;"
+	]
+		assert res.js.indexOf(part) >= 0
+
 test 'explicit predicate call evaluates a complex receiver once' do
 	let code = 'def next\n\t{}\nlet a = next!.ready?!\n'
 	let res = imbac.compile(code,sourcePath: 'predicate.imba')

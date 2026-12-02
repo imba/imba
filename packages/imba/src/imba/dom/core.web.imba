@@ -2,6 +2,7 @@
 
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
+import {hasExtensionSetter$} from 'imba/runtime'
 import {RenderContext,createRenderContext,renderer} from './context'
 import {claim,claimDOM} from './claim-state'
 
@@ -422,7 +423,7 @@ extend class Element
 		# FIXME relatively slow
 		let desc = getDeepPropertyDescriptor(this,key,Element)
 		if !desc or !desc.set
-			setAttribute(key,value)
+			setAttr$(key,value)
 		else
 			if (value === 'true' or value === 'false') and desc.get and typeof desc.get.call(this) == 'boolean'
 				# boolean idl properties like spellcheck coerce any non-empty
@@ -431,14 +432,68 @@ extend class Element
 			self[key] = value
 		return
 
+	# Sets the attribute `name`. `null` and `undefined` remove it.
+	def setAttr$ name, value
+		value == null ? removeAttribute(name) : setAttribute(name,value)
+		return
+
+	# Sets the attribute `name`. `null` and `undefined` remove it.
+	# If a tag extension defines the setter `key`, the setter gets the value.
+	def attr$ name, value, key = name
+		if hasExtensionSetter$(self,key)
+			self[key] = value
+		else
+			setAttr$(name,value)
+		return
+
+	# Sets the boolean attribute `name`: a false value removes it, and a string is the attribute text.
+	# If a tag extension defines the setter `key`, the setter gets the value.
+	def attrBool$ name, value, key = name
+		if hasExtensionSetter$(self,key)
+			self[key] = value
+		elif value
+			setAttribute(name,typeof value == 'string' ? value : '')
+		else
+			removeAttribute(name)
+		return
+
+	# Sets the attribute `name` that holds the keyword `on` or `off` for a boolean, as `spellcheck` does.
+	# A string is the attribute text. `null` and `undefined` remove the attribute.
+	# If a tag extension defines the setter `key`, the setter gets the value.
+	def attrKeyword$ name, value, on, off, key = name
+		if hasExtensionSetter$(self,key)
+			self[key] = value
+		elif value == null
+			removeAttribute(name)
+		else
+			setAttribute(name,typeof value == 'string' ? value : (value ? on : off))
+		return
+
 	get richValue
 		value
 
 	set richValue value
 		self.value = value
 
+	# Sets the attribute `prefix:name`, such as `xlink:href`. On an SVG or MathML element, the prefixes
+	# `xlink`, `xml` and `xmlns` put the attribute in its XML namespace, as the HTML parser does.
+	# `null` and `undefined` remove the attribute.
+	def setns$ prefix, name, value
+		let ns = namespaceURI != HTML_NAMESPACE and ATTRIBUTE_NAMESPACES[prefix]
+		if value == null
+			ns ? removeAttributeNS(ns,name) : removeAttribute(prefix + ':' + name)
+		else
+			ns ? setAttributeNS(ns,prefix + ':' + name,value) : setAttribute(prefix + ':' + name,value)
+		return
+
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
+const ATTRIBUTE_NAMESPACES = {
+	xlink: 'http://www.w3.org/1999/xlink'
+	xml: 'http://www.w3.org/XML/1998/namespace'
+	xmlns: 'http://www.w3.org/2000/xmlns/'
+}
+
 # Element.prototype.set$ = Element.prototype.setAttribute
-Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
 
 # Returns the element of the reference `name` (`<div$name>`) of `owner`, with
@@ -492,7 +547,7 @@ extend class SVGElement
 		let desc = getDescriptor(this,key,cache)
 
 		if !desc or !desc.set
-			setAttribute(key,value)
+			setAttr$(key,value)
 		else
 			self[key] = value
 		return

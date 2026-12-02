@@ -1,3 +1,4 @@
+import { ELEMENTS, INTERFACES } from '../imba/dom/schema.mjs';
 function iter$(a){ return a ? (a.toArray ? a.toArray() : a) : []; };
 // imba$inlineHelpers=1
 // List of the token pairs that must be balanced.
@@ -113,6 +114,54 @@ var TAG_GLOBAL_ATTRIBUTES = {
 	translate: 1,
 	is: 1
 };
+
+var hasOwn = function(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
+var DOM_ATTRIBUTES = {};
+
+// Returns how the template attribute `name` of the native HTML element `tagName`
+// reaches the DOM, from the generated DOM interfaces in src/imba/dom/schema.mjs.
+// - {prop}: the IDL property `prop` holds a state that no attribute shows: `checked`,
+//   or `async` of a script, which a new script has with no `async` attribute.
+// - {attr, type, details, idl}: the content attribute `attr`, with `type` and `details` as in
+//   schema.mjs, and `idl`, the IDL property that reflects the attribute. A content attribute
+//   with no IDL property, such as `property` of `meta`, has no `idl`.
+// - null: the element does not know the name.
+// An IDL property with the exact name comes first. Then `name` is an attribute
+// name, which HTML compares in lowercase: `colspan` and `colSpan` give `colspan`.
+function domAttribute(tagName, name) {
+	let iname = hasOwn(ELEMENTS, tagName) ? ELEMENTS[tagName] : 'HTMLElement';
+	let cache = DOM_ATTRIBUTES[iname] || (DOM_ATTRIBUTES[iname] = Object.create(null));
+	if (!(name in cache)) cache[name] = findDomAttribute(iname, name);
+	return cache[name];
+}
+
+function findDomAttribute(iname, name) {
+	let lower = name.toLowerCase();
+	let chain = [];
+	for (let i = iname; i; i = INTERFACES[i][0]) chain.push(INTERFACES[i]);
+
+	for (let [, members, content] of chain) {
+		if (!hasOwn(members, name)) continue;
+		let entry = members[name];
+		let [type, attr, ...details] = Array.isArray(entry) ? entry : [entry, lower];
+		if (type == 'b' && details[0]) return { prop: name };
+		if (type != 'v' && type != 'text') return { attr, type, details, idl: name };
+		// `nonce` has no holder property: its content attribute carries it into the HTML.
+		if (type == 'v' && !details[0] && content && hasOwn(content, lower)) break;
+		return { prop: name };
+	}
+
+	for (let [, members, content] of chain) {
+		for (let prop of Object.keys(members)) {
+			let entry = members[prop];
+			let [type, attr, ...details] = Array.isArray(entry) ? entry : [entry, prop.toLowerCase()];
+			if (attr != lower || type == 'v' || type == 'text') continue;
+			return type == 'b' && details[0] ? { prop } : { attr, type, details, idl: prop };
+		}
+		if (content && hasOwn(content, lower)) return { attr: lower, type: content[lower], details: [] };
+	}
+	return null;
+}
 
 var SYSVAR_PREFIX = {
 	TAG: 'τ',
@@ -466,4 +515,4 @@ for (let ref, i = 0, keys1 = Object.keys(TAG_NAMES), l = keys1.length, name; i <
 	name = keys1[i];ref = TAG_NAMES[name];TAG_NAMES[name] = TAG_TYPES[keys[ref]];
 };
 
-export { ALL_KEYWORDS, ASSIGNMENT_OPERATORS, BALANCED_PAIRS, BITWISE_OPERATORS, HEREGEX, HEREGEX_OMIT, HEX_REGEX, INVERSES, OPERATOR_ALIASES, SYSVAR_PREFIX, TAG_GLOBAL_ATTRIBUTES, TAG_NAMES, TAG_TYPES, TOK };
+export { ALL_KEYWORDS, ASSIGNMENT_OPERATORS, BALANCED_PAIRS, BITWISE_OPERATORS, HEREGEX, HEREGEX_OMIT, HEX_REGEX, INVERSES, OPERATOR_ALIASES, SYSVAR_PREFIX, TAG_GLOBAL_ATTRIBUTES, TAG_NAMES, TAG_TYPES, TOK, domAttribute };

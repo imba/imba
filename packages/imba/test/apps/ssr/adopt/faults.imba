@@ -38,6 +38,10 @@ const FAULTS = [
 	['dynamic', 'null-for-element', ['element'], ['<b class="dyn">on</b>', '<!---->'], {created: 2, removed: 1, only: yes}]
 	['svg', 'svg-attribute', ['attribute'], ['r="2"', 'r="9"']]
 	['components', 'extra-component', ['extra'], ['</a-components>', '<a-field class="_ssr_"><i>field</i></a-field></a-components>']]
+	['regions', 'changed-hash', ['html'], [new RegExp('(<article class="md" data-ssr-h=")[^"]+'), '$1x']]
+	['regions', 'no-hash', ['html'], [new RegExp('<article class="md" data-ssr-h="[^"]+">'), '<article class="md">']]
+	['regions', 'svg-src-hash', ['html'], [new RegExp('(<svg class="mark" data-ssr-h=")[^"]+'), '$1x']]
+	['regions', 'svg-src-attribute', ['attribute'], ['fill="none"', 'fill="red"']]
 	# the next server element has the tag name but other static classes: it is
 	# the element of the next creation call, so the claim makes the element at
 	# the cursor

@@ -6,11 +6,12 @@ We want to support this in webworkers as well, so the asynclocalstorage
 should move elsewhere
 ###
 
-import {TYPES,MAP} from './schema'
+import {ELEMENTS,INTERFACES} from './schema.mjs'
 import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {getDeepPropertyDescriptor} from '../utils'
+import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString} from './hash'
 
 const manifest = {}
@@ -70,44 +71,173 @@ export const customElements = new CustomElementRegistry
 
 export const CUSTOM_TYPES = {}
 
+# The types of the tags that defineTag defined, by tag name and by element name.
+const TYPES = {}
+
 # The element class of each tag name of the schema and of each defined tag,
 # after createElement resolved the name. defineTag removes the entries of the
 # names that it defines. It has no prototype, so that a name such as
 # `constructor` finds no member of Object.
 const ELEMENT_CLASSES = Object.create(null)
 
-export def getTagType typ, klass
+# The classes of this file that implement a DOM interface, by interface name.
+const SERVER_CLASSES = {}
 
-	let name = typ
-	if typeof typ == 'string'
-		typ = TYPES[typ] or MAP[typ] or TYPES[typ + 'Element'] or MAP['svg_' + typ]
+# The class of each DOM interface that is in use, by interface name.
+const INTERFACE_CLASSES = {}
 
-	if typ isa Node
-		return typ
+# The values of the IDL properties that no attribute shows, such as `checked` of an input.
+const STATE = Symbol('state')
 
-	if !typ
-		return getTagType('HTML')
+# The token list of an attribute, such as `relList` for the `rel` attribute.
+class AttributeTokenList
+	def constructor node, name
+		#node = node
+		#name = name
 
-	if typ and !typ.klass
-		class element < getTagType(typ.up)
-		Object.defineProperty(element,'name',value: typ.name)
-		typ.klass = element
+	get value
+		#node.getAttribute(#name) ?? ''
 
-	if typ and !typ.idl
-		typ.idl = yes
-		let existing = Object.getOwnPropertyDescriptors(typ.klass.prototype)
-		for own key,alias of typ[1]
-			let name = alias == 1 ? key : alias
-			continue if existing[name] or name == 'style'
+	set value value
+		#node.setAttribute(#name,String(value))
 
-			Object.defineProperty(typ.klass.prototype,key,{
-				set: do(value)
-					this.setAttribute(name,value)
-					return
-				get: do this.getAttribute(name)
-			})
+	# HTML splits the tokens at ASCII whitespace only.
+	get #tokens
+		self.value.split(/[\t\n\f\r ]+/).filter(do(token) token)
 
-	return typ.klass
+	get length
+		#tokens.length
+
+	def contains token
+		#tokens.indexOf(token) >= 0
+
+	def add ...tokens
+		let list = #tokens
+		for token in tokens
+			list.push(token) unless list.indexOf(token) >= 0
+		self.value = list.join(' ')
+		return
+
+	def remove ...tokens
+		self.value = #tokens.filter(do(token) tokens.indexOf(token) == -1).join(' ')
+		return
+
+	def toggle token, force
+		let next = force === undefined ? !contains(token) : !!force
+		next ? add(token) : remove(token)
+		return next
+
+	def toString
+		self.value
+
+# Returns the property descriptor of the IDL property `name`.
+# `members` holds the types of the IDL properties of the interface, as in schema.mjs.
+def idlDescriptor name, members
+	let entry = members[name]
+	let [type,attr,...details] = entry isa Array ? entry : [entry,name.toLowerCase!]
+	let nullable = type[1] == '?'
+	let kind = nullable ? type[0] : type
+	let empty = nullable ? null : ''
+	let getter
+	let setter = do(value)
+		if nullable and value == null
+			this.removeAttribute(attr)
+		else
+			this.setAttribute(attr,String(value))
+
+	if kind == 's' or kind == 'u'
+		# The server has no base URL: a URL property returns the attribute value.
+		getter = do this.getAttribute(attr) ?? empty
+	elif kind == 'e'
+		getter = do
+			let value = this.getAttribute(attr)
+			value == null ? (details[0] ?? empty) : String(value).toLowerCase!
+	elif kind == 't'
+		getter = do new AttributeTokenList(this,attr)
+	elif kind == 'b'
+		getter = do this.hasAttribute(attr)
+		setter = do(value) value ? this.setAttribute(attr,'') : this.removeAttribute(attr)
+	elif kind == 'h'
+		getter = do
+			let value = this.getAttribute(attr)
+			return no if value == null
+			String(value).toLowerCase! == 'until-found' ? 'until-found' : yes
+		setter = do(value)
+			if typeof value == 'string' and value.toLowerCase! == 'until-found'
+				this.setAttribute(attr,'until-found')
+			elif value
+				this.setAttribute(attr,'')
+			else
+				this.removeAttribute(attr)
+	elif kind == 'k'
+		let [whenTrue,whenFalse,absent] = details
+		getter = do
+			let value = String(this.getAttribute(attr) ?? '').toLowerCase!
+			value == whenTrue ? yes : (value == whenFalse ? no : absent)
+		setter = do(value) this.setAttribute(attr,value ? whenTrue : whenFalse)
+	elif kind == 'l'
+		getter = do
+			let value = parseInt(this.getAttribute(attr),10)
+			Number.isNaN(value) ? (details[0] ?? 0) : value
+		setter = do(value) this.setAttribute(attr,String(value | 0))
+	elif kind == 'd'
+		getter = do
+			let value = parseFloat(this.getAttribute(attr))
+			Number.isFinite(value) ? value : (details[0] ?? 0)
+		setter = do(value) this.setAttribute(attr,String(Number(value)))
+	elif kind == 'text'
+		getter = do this.textContent ?? ''
+		setter = do(value) this.textContent = String(value)
+	elif kind == 'v'
+		# The holder is the IDL property that writes the state into the HTML,
+		# like `defaultChecked` for `checked`. The parsed HTML then has the same state.
+		let holder = details[0]
+		let held = holder and members[holder]
+		let flag = held and (held isa Array ? held[0] : held) == 'b'
+		let holderAttr = held isa Array ? held[1] : (held and held != 'text' ? holder.toLowerCase! : null)
+		getter = do
+			let state = this[STATE]
+			if state and Reflect.has(state,name)
+				return state[name]
+			holder ? this[holder] : undefined
+		setter = do(value)
+			if holder
+				value = flag ? !!value : (value == null ? '' : String(value))
+			(this[STATE] ||= {})[name] = value
+			if holder
+				if value === '' and holderAttr
+					this.removeAttribute(holderAttr)
+				else
+					this[holder] = value
+	# An IDL property is enumerable, as in the browser (WebIDL).
+	return {get: getter, set: setter, configurable: yes, enumerable: yes}
+
+# Returns the class of the DOM interface `name`. The class extends the class of the
+# parent interface and has the IDL properties of the interface.
+def interfaceClass name
+	let cls = INTERFACE_CLASSES[name]
+	return cls if cls
+	let item = INTERFACES[name]
+	return null unless item
+	let up = item[0] ? interfaceClass(item[0]) : null
+	cls = SERVER_CLASSES[name]
+	unless cls
+		cls = class element < up
+		Object.defineProperty(cls,'name',value: name)
+	let proto = cls.prototype
+	for own key of item[1]
+		# A property that this file or an extension defines wins.
+		continue if Object.getOwnPropertyDescriptor(proto,key)
+		Object.defineProperty(proto,key,idlDescriptor(key,item[1]))
+	INTERFACE_CLASSES[name] = cls
+	return cls
+
+# Returns the class of the tag `name`. `klass` is the name of its DOM interface, if known.
+export def getTagType name, klass
+	return TYPES[name].klass if TYPES[name]
+	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
+	let iname = INTERFACES[klass] ? klass : ELEMENTS[svg ? 'svg:' + name.slice(4) : name]
+	return interfaceClass(iname or (svg ? 'SVGElement' : 'HTMLElement'))
 
 export def getSuperTagType name, klass, cmp
 	let typ = getTagType(name,klass)
@@ -201,7 +331,7 @@ export class Document
 			ctor = getTagType(name)
 			# An unknown name gets HTMLElement. It is not kept, because there
 			# is no limit to the number of unknown names.
-			ELEMENT_CLASSES[name] = ctor if TYPES[name] or MAP[name]
+			ELEMENT_CLASSES[name] = ctor if TYPES[name] or ELEMENTS[name]
 		let el = new ctor(name)
 		el.nodeName = name
 		return el
@@ -697,6 +827,10 @@ export class Element < Node
 	get style
 		##style ||= new StyleDeclaration
 
+	# A text set to `style` becomes the style attribute, as `style.cssText` in the browser.
+	set style value
+		setAttribute('style',value == null ? '' : String(value))
+
 	get dataset
 		##dataset ||= DataSet.wrap(self)
 
@@ -747,25 +881,31 @@ export class Element < Node
 		node.parentNode = self
 		return node
 
+	# Stores the value as a string, as the browser does: `null` gives the text "null".
 	def setAttribute key, value
-		# match browser-observable behavior for imba tags - setting an
-		# attribute to null/undefined removes it rather than rendering
-		# the literal string "undefined"
-		if value === undefined or value === null
-			delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
-		else
-			self.attributes = {} if self.attributes === NO_ATTRIBUTES
-			self.attributes[key] = value
+		self.attributes = {} if self.attributes === NO_ATTRIBUTES
+		self.attributes[key] = String(value)
 		self
 
-	def setAttributeNS ns, key, value
-		self.setAttribute(ns + ':' + key,value)
+	# The HTML has the qualified name `name`, such as `xlink:href`. The browser gets
+	# the namespace `ns` from the prefix when it parses the HTML.
+	def setAttributeNS ns, name, value
+		self.setAttribute(name,value)
+
+	# Sets the attribute `prefix:name`, such as `xlink:href`. `null` and `undefined` remove it.
+	def setns$ prefix, name, value
+		self.setAttr$(prefix + ':' + name,value)
 
 	def getAttribute key
 		self.attributes ? self.attributes[key] : undefined
 
-	def getAttributeNS ns, key
-		self.getAttribute(ns + ':' + key)
+	def hasAttribute key
+		self.attributes[key] !== undefined
+
+	# Returns the attribute `name` in the namespace `ns`.
+	def getAttributeNS ns, name
+		let prefix = ATTRIBUTE_PREFIXES[ns]
+		self.getAttribute(prefix ? prefix + ':' + name : name)
 
 	def removeAttribute key
 		delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
@@ -906,11 +1046,12 @@ export class Element < Node
 		let text = self[CLASS_TEXT]
 		##classList ? ##classList.toString() : (text ? text.trim() : '')
 
+	# The value becomes a string, as in the browser: `null` gives the class name "null".
 	set className value
 		if ##classList
-			##classList.classes = (value or '').split(' ')
+			##classList.classes = String(value).split(' ')
 		else
-			self[CLASS_TEXT] = value or ''
+			self[CLASS_TEXT] = String(value)
 
 	def log ...params
 		console.log(...params)
@@ -972,17 +1113,64 @@ export class Element < Node
 	def set$ key, value
 		let desc = getDeepPropertyDescriptor(this,key,Element)
 		if !desc or !desc.set
-			setAttribute(key,value)
+			setAttr$(key,value)
 		else
+			if (value === 'true' or value === 'false') and desc.get and typeof desc.get.call(this) == 'boolean'
+				# Boolean IDL properties like spellcheck make any non-empty string
+				# (also 'false') true, so the strings become booleans.
+				value = value === 'true'
 			self[key] = value
+		return
+
+	# Sets the attribute `name`. `null` and `undefined` remove it.
+	def setAttr$ name, value
+		value == null ? removeAttribute(name) : setAttribute(name,value)
+		return
+
+	# Sets the attribute `name`. `null` and `undefined` remove it.
+	# If a tag extension defines the setter `key`, the setter gets the value.
+	def attr$ name, value, key = name
+		if hasExtensionSetter$(self,key)
+			self[key] = value
+		else
+			setAttr$(name,value)
+		return
+
+	# Sets the boolean attribute `name`: a false value removes it, and a string is the attribute text.
+	# If a tag extension defines the setter `key`, the setter gets the value.
+	def attrBool$ name, value, key = name
+		if hasExtensionSetter$(self,key)
+			self[key] = value
+		elif value
+			setAttribute(name,typeof value == 'string' ? value : '')
+		else
+			removeAttribute(name)
+		return
+
+	# Sets the attribute `name` that holds the keyword `on` or `off` for a boolean, as `spellcheck` does.
+	# A string is the attribute text. `null` and `undefined` remove the attribute.
+	# If a tag extension defines the setter `key`, the setter gets the value.
+	def attrKeyword$ name, value, on, off, key = name
+		if hasExtensionSetter$(self,key)
+			self[key] = value
+		elif value == null
+			removeAttribute(name)
+		else
+			setAttribute(name,typeof value == 'string' ? value : (value ? on : off))
 		return
 
 # Element.prototype.appendChild$  = Element.prototype.appendChild
 # Element.prototype.removeChild$  = Element.prototype.removeChild
 # Element.prototype.insertBefore$ = Element.prototype.insertBefore
 # Element.prototype.replaceChild$ = Element.prototype.replaceChild
-Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
+
+# The prefixes that the HTML parser gives to the attributes in these XML namespaces.
+const ATTRIBUTE_PREFIXES = {
+	'http://www.w3.org/1999/xlink': 'xlink'
+	'http://www.w3.org/XML/1998/namespace': 'xml'
+	'http://www.w3.org/2000/xmlns/': 'xmlns'
+}
 
 export class DocumentFragment < Element
 	def constructor
@@ -1061,7 +1249,28 @@ export class HTMLHtmlElement < HTMLElement
 		return
 
 export class HTMLSelectElement < HTMLElement
+
+# The input types whose value attribute holds the value (the value modes
+# "default" and "default/on" of HTML), with the value when the attribute is absent.
+const VALUE_IN_ATTRIBUTE = new Map([
+	['hidden',''], ['submit',''], ['image',''], ['reset',''], ['button','']
+	['checkbox','on'], ['radio','on']
+])
+const INPUT_VALUE = idlDescriptor('value',INTERFACES.HTMLInputElement[1])
+
 export class HTMLInputElement < HTMLElement
+	get value
+		let type = self.type
+		if VALUE_IN_ATTRIBUTE.has(type)
+			return self.getAttribute('value') ?? VALUE_IN_ATTRIBUTE.get(type)
+		INPUT_VALUE.get.call(self)
+
+	set value value
+		if VALUE_IN_ATTRIBUTE.has(self.type)
+			self.setAttribute('value',value === null ? '' : String(value))
+		else
+			INPUT_VALUE.set.call(self,value)
+
 export class HTMLTextAreaElement < HTMLElement
 export class HTMLButtonElement < HTMLElement
 export class HTMLOptionElement < HTMLElement
@@ -1201,7 +1410,7 @@ export class SVGElement < Element
 		let desc = getDescriptor(this,key,cache)
 
 		if !desc or !desc.set
-			setAttribute(key,value)
+			setAttr$(key,value)
 		else
 			self[key] = value
 		return
@@ -1221,27 +1430,27 @@ export class SVGSVGElement < SVGGraphicsElement
 				innerHTML = value.content
 		return
 
-TYPES[''].klass = Element
-TYPES['HTML'].klass = HTMLElement
-TYPES['SVG'].klass = SVGElement
+Object.assign(SERVER_CLASSES,{
+	Element: Element
+	HTMLElement: HTMLElement
+	HTMLHtmlElement: HTMLHtmlElement
+	HTMLSelectElement: HTMLSelectElement
+	HTMLInputElement: HTMLInputElement
+	HTMLTextAreaElement: HTMLTextAreaElement
+	HTMLButtonElement: HTMLButtonElement
+	HTMLOptionElement: HTMLOptionElement
+	HTMLScriptElement: HTMLScriptElement
+	HTMLStyleElement: HTMLStyleElement
+	HTMLLinkElement: HTMLLinkElement
+	SVGElement: SVGElement
+	SVGGraphicsElement: SVGGraphicsElement
+	SVGSVGElement: SVGSVGElement
+	HTMLAnchorElement: HTMLAnchorElement
+})
 
-MAP['html'].klass = HTMLHtmlElement
-MAP['a'].klass = HTMLAnchorElement
-MAP['select'].klass = HTMLSelectElement
-MAP['input'].klass = HTMLInputElement
-MAP['textarea'].klass = HTMLTextAreaElement
-MAP['button'].klass = HTMLButtonElement
-MAP['option'].klass = HTMLOptionElement
-MAP['script'].klass = HTMLScriptElement
-MAP['style'].klass = HTMLStyleElement
-MAP['link'].klass = HTMLLinkElement
-
-TYPES['SVGGraphics'].klass = SVGGraphicsElement
-MAP['svg_svg'].klass = SVGSVGElement
-
-getTagType('')
-getTagType('HTML')
-getTagType('SVG')
+# Components extend these classes without getTagType, so their properties must exist now.
+interfaceClass('HTMLElement')
+interfaceClass('SVGElement')
 
 # Returns the element of the reference `name` (`<div$name>`) of `owner`, with
 # `up` as its parent in the render tree. `place` is the node that a detached
@@ -1482,8 +1691,8 @@ const DOM_GLOBALS = {
 }
 
 # The class of each element interface in the schema, for example HTMLAnchorElement.
-for own key,typ of TYPES
-	DOM_GLOBALS[typ.name] = getTagType(key)
+for own name of INTERFACES
+	DOM_GLOBALS[name] = interfaceClass(name)
 
 for own name,value of DOM_GLOBALS
 	global[name] ??= value

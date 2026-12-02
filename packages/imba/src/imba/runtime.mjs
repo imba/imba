@@ -120,6 +120,42 @@ function isSameDesc(a,b){
 	if(a.value) return a.value === b.value;
 }
 
+// The setters that class extensions defined, by key and then by the object that got the setter.
+// It is in the shared state, so all copies of this file in a page use the same record.
+const extensionSetters = state.extensionSetters ||= new Map;
+
+// Records the setters in `descs` that a class extension defines on `target`.
+function addExtensionSetters(target,descs){
+	for(let key of Reflect.ownKeys(descs)){
+		let setter = descs[key].set;
+		if(!setter) continue;
+		let setters = extensionSetters.get(key);
+		if(!setters) extensionSetters.set(key,setters = new Map);
+		setters.set(target,setter);
+	}
+}
+
+// Returns true if the closest property `key` of `obj` and its prototypes is a setter
+// that a class extension defined.
+export function hasExtensionSetter$(obj,key){
+	let setters = extensionSetters.get(key);
+	if(!setters) return false;
+	// These checks cost less than the search of the prototypes below.
+	let found = false;
+	for(let target of setters.keys()){
+		if(target === obj || target.isPrototypeOf(obj)){
+			found = true;
+			break;
+		}
+	}
+	if(!found) return false;
+	for(let item = obj; item; item = Object.getPrototypeOf(item)){
+		let desc = Object.getOwnPropertyDescriptor(item,key);
+		if(desc) return desc.set !== undefined && desc.set === setters.get(item);
+	}
+	return false;
+}
+
 export function extend$(target,ext,descs,cache = {}){
 	const klass = target.constructor;
 
@@ -160,6 +196,7 @@ export function extend$(target,ext,descs,cache = {}){
 		}
 	}
 
+	addExtensionSetters(target,descs);
 	Object.defineProperties(target,descs);
 
 	return target;
@@ -167,13 +204,15 @@ export function extend$(target,ext,descs,cache = {}){
 
 
 
-export function augment$(klass,mixin){
+// Adds the members of `mixin` to `klass`. The compiled code of a class extension with mixins
+// calls it. `extension` is false when `klass` is a new class, as in `multi$`.
+export function augment$(klass,mixin,extension = true){
 	let meta = meta$(klass);
 	let mix = meta$(mixin);
 	let par = mix.parent;
 	
 	while(par && meta$(par)?.flags & ClassFlags.IsMixin) {
-		augment$(klass,par);
+		augment$(klass,par,extension);
 		par = null;
 		break;
 		// par = meta$(par).parent
@@ -204,7 +243,7 @@ export function augment$(klass,mixin){
 
 	// If the mixin itself has mixins, mix those in first
 	if(mix.uses) {
-		for(let v of mix.uses) augment$(klass,v);
+		for(let v of mix.uses) augment$(klass,v,extension);
 	}
 
 	mix.augments.add(klass);
@@ -220,6 +259,7 @@ export function augment$(klass,mixin){
 		delete descs[__init__$];
 	}
 
+	if(extension) addExtensionSetters(klass.prototype,descs);
 	Object.defineProperties(klass.prototype,descs);
 	// TODO Should also run a method / trigger a hook
 	// try { meta.top.version++; } catch(e) { }
@@ -235,7 +275,7 @@ export function multi$(symbol,sup,...mixins){
 	let meta = meta$(Mixins,{symbol});
 	
 	// Mixing in each mixin into the base class
-	for(let mixin of mixins) augment$(Mixins,mixin);
+	for(let mixin of mixins) augment$(Mixins,mixin,false);
 
 	Mixins.prototype[symbol] = function(o,deep,fields) {
 		if(meta.inits)

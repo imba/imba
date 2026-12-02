@@ -1,8 +1,9 @@
 # Edge cases of the adoption: two server roots of the same tag, a global
 # hook, an error in a render that waits for a later task, fragments, the
-# content of an svg from `src`, an attribute that the template does not set,
-# a waiting slot receiver that a render removes, and the static text of
-# `<self>`. Each run adopts its own copy of the server HTML.
+# content of an svg from `src`, an svg attribute with the prefix `xlink`, an
+# attribute that the template does not set, a waiting slot receiver that a
+# render removes, and the static text of `<self>`. Each run adopts its own
+# copy of the server HTML.
 import {adopt} from 'imba/adopt'
 import {count,startCounting,stopCounting,created,ser,frame,wait,trapErrors,adoptAndWait} from './helpers.imba'
 $node$ import {writeHTML,renderContext} from 'imba'
@@ -64,6 +65,10 @@ tag v-icon
 	def render
 		<self> <svg src=V.icon>
 
+tag v-use
+	def render
+		<self> <svg> <use xlink:href='#shape'>
+
 tag v-button
 	def render
 		<self> <button> "Go"
@@ -95,9 +100,11 @@ def runs
 		['throw', serverHTML('v-throws')]
 		['fragments', serverHTML('v-frags')]
 		['slot-fragments', serverHTML('v-slotfrags')]
+		['svg-server', serverHTML('v-icon')]
 		# server HTML without the hash of the svg content
 		['svg-same', '<v-icon class="_ssr_"><svg><path d="M0 0"></path></svg></v-icon>']
 		['svg-other', '<v-icon class="_ssr_"><svg><circle r="5"></circle></svg></v-icon>']
+		['xlink', serverHTML('v-use')]
 		['extra-attribute', disabled, disabled != button]
 		['removed-receiver', serverHTML('v-cond')]
 		['self-text-same', '<v-selftext class="_ssr_">hello</v-selftext>']
@@ -190,12 +197,43 @@ def siblingFragments app, fresh, res
 def slotFragments app, fresh, res
 	compareAfter(app,fresh,res,'v-slotfrags')
 
+# The server HTML of `<svg src>` has the hash of its content.
+def svgServer app, fresh, res
+	let root = app.firstElementChild
+	let svg = root.querySelector('svg')
+	let first = svg.firstChild
+	startCounting!
+	res.kinds = kinds(await adoptAndWait(adopt,root,{dev: yes}))
+	stopCounting!
+	res.created = created!
+	res.innerHTMLWrites = count.innerHTML
+	root.render!
+	res.svg = svg.innerHTML
+	res.sameNodes = root.querySelector('svg') === svg and svg.firstChild === first
+	res.hashLeft = svg.hasAttribute('data-ssr-h')
+
 # The server HTML of `<svg src>` has no hash of its content.
 def svgHandMade app, fresh, res
 	let root = app.firstElementChild
 	res.kinds = kinds(await adoptAndWait(adopt,root,{dev: yes}))
 	root.render!
 	res.svg = root.querySelector('svg').innerHTML
+
+# The template sets `xlink:href` with `setAttributeNS`. The adoption writes no
+# attribute of the svg when the server value is the same.
+def xlinkServer app, fresh, res
+	let root = app.firstElementChild
+	let svg = root.querySelector('svg')
+	let use = svg.firstChild
+	let writes = []
+	let observer = new global.MutationObserver(do(list) writes.push(...list.map(do $1.attributeName)))
+	observer.observe(svg,subtree: yes, attributes: yes)
+	res.kinds = kinds(await adoptAndWait(adopt,root,{dev: yes}))
+	writes.push(...observer.takeRecords!.map(do $1.attributeName))
+	observer.disconnect!
+	res.writes = writes
+	res.sameUse = svg.firstChild === use
+	res.href = use.getAttributeNS('http://www.w3.org/1999/xlink','href')
 
 # The server button has the attribute `disabled`, which the template does
 # not set.
@@ -238,8 +276,10 @@ const RUNS = {
 	'throw': deferredThrow
 	'fragments': siblingFragments
 	'slot-fragments': slotFragments
+	'svg-server': svgServer
 	'svg-same': svgHandMade
 	'svg-other': svgHandMade
+	'xlink': xlinkServer
 	'extra-attribute': extraAttribute
 	'removed-receiver': removedReceiver
 	'self-text-same': selfText
@@ -351,6 +391,15 @@ describe "keyed fragments in a slot" do
 		eq r.errors, []
 
 describe "the content of an svg from src" do
+	test "with the server HTML, the adoption keeps the svg content and has no repair" do
+		let r = await result('svg-server')
+		eq r.svg, '<path d="M0 0"></path>'
+		eq r.sameNodes, yes
+		eq r.created, 0
+		eq r.innerHTMLWrites, 0
+		eq r.hashLeft, no
+		eq r.kinds, []
+
 	test "with the same content and no hash, the browser writes its content and reports it" do
 		let r = await result('svg-same')
 		eq r.svg, '<path d="M0 0"></path>'
@@ -362,8 +411,21 @@ describe "the content of an svg from src" do
 		eq r.kinds, ['html']
 
 	test "the runs have no error" do
+		eq (await result('svg-server')).errors, []
 		eq (await result('svg-same')).errors, []
 		eq (await result('svg-other')).errors, []
+
+describe "an svg attribute with the prefix xlink" do
+	test "the adoption keeps the element and its attribute, with no attribute write and no report" do
+		let r = await result('xlink')
+		eq r.sameUse, yes
+		eq r.href, '#shape'
+		eq r.writes, []
+		eq r.kinds, []
+
+	test "the run has no error" do
+		let r = await result('xlink')
+		eq r.errors, []
 
 describe "a server attribute that the template does not set" do
 	test "the attribute is in the server HTML" do

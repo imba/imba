@@ -1,0 +1,139 @@
+# Checks the IDL properties of the server DOM (src/imba/dom/core.imba).
+# Each property sets its content attribute as in the browser (src/imba/dom/schema.mjs).
+# Run via `npm run test-server` (also part of CI).
+import assert from 'node:assert'
+import {document,SVGElement,SVGGraphicsElement} from 'imba'
+
+let failed = 0
+
+def check name, cb
+	try
+		cb!
+		console.log "ok - {name}"
+	catch e
+		failed++
+		console.error "not ok - {name}"
+		console.error "    {e.message}"
+
+def make name
+	document.createElement(name)
+
+check "a boolean property adds or removes its attribute" do
+	let node = make('button')
+	node.disabled = yes
+	node.hidden = yes
+	assert.equal String(node), '<button disabled="" hidden=""></button>'
+	node.disabled = no
+	node.hidden = no
+	assert.equal String(node), '<button></button>'
+
+check "hidden keeps the keyword until-found" do
+	let node = make('div')
+	node.hidden = 'until-found'
+	assert.equal String(node), '<div hidden="until-found"></div>'
+	assert.equal node.hidden, 'until-found'
+
+check "a nullable string property removes its attribute for null" do
+	let node = make('div')
+	node.role = 'tab'
+	node.ariaLabel = 'Close'
+	assert.equal String(node), '<div role="tab" aria-label="Close"></div>'
+	node.role = null
+	node.ariaLabel = null
+	assert.equal String(node), '<div></div>'
+
+check "an integer property writes an integer" do
+	let node = make('td')
+	node.colSpan = 2.7
+	assert.equal String(node), '<td colspan="2"></td>'
+	assert.equal node.colSpan, 2
+	assert.equal make('td').colSpan, 1
+
+check "a floating point property writes the number and reads its default" do
+	let node = make('progress')
+	node.value = 0.5
+	assert.equal String(node), '<progress value="0.5"></progress>'
+	assert.equal make('progress').max, 1
+
+check "an enumerated property reads the lowercase keyword" do
+	let node = make('input')
+	node.type = 'CHECKBOX'
+	assert.equal String(node), '<input type="CHECKBOX">'
+	assert.equal node.type, 'checkbox'
+	assert.equal make('input').type, 'text'
+
+check "a keyword boolean property writes its keyword" do
+	let node = make('div')
+	node.translate = no
+	node.draggable = yes
+	assert.equal String(node), '<div translate="no" draggable="true"></div>'
+	assert.equal node.translate, no
+
+check "set$ makes the strings true and false booleans for a boolean property" do
+	let node = make('div')
+	node.set$('hidden','false')
+	node.set$('spellcheck','false')
+	assert.equal String(node), '<div spellcheck="false"></div>'
+
+check "a token list property sets and reads its attribute" do
+	let node = make('a')
+	node.relList = 'noopener'
+	node.relList.add('noreferrer')
+	assert.equal String(node), '<a rel="noopener noreferrer"></a>'
+	assert.ok node.relList.contains('noopener')
+
+check "a token list splits its attribute at ASCII whitespace only" do
+	let node = make('a')
+	let nbsp = String.fromCharCode(160)
+	node.setAttribute('rel','one' + nbsp + 'two')
+	assert.equal node.relList.length, 1
+	assert.equal node.relList.contains('one' + nbsp + 'two'), yes
+
+check "the checked state writes the checked attribute" do
+	let node = make('input')
+	node.checked = yes
+	assert.equal String(node), '<input checked="">'
+	assert.equal node.checked, yes
+	node.checked = no
+	assert.equal String(node), '<input>'
+	assert.equal node.checked, no
+
+check "an empty or missing input value writes no value attribute" do
+	let node = make('input')
+	node.value = 'x'
+	assert.equal String(node), '<input value="x">'
+	node.value = null
+	assert.equal String(node), '<input>'
+	assert.equal node.value, ''
+
+check "the value of a checkbox, a radio button or a hidden input is its value attribute" do
+	let box = make('input')
+	box.setAttribute('type','checkbox')
+	assert.equal box.value, 'on'
+	box.value = ''
+	assert.equal String(box), '<input type="checkbox" value="">'
+	assert.equal box.value, ''
+	let hidden = make('input')
+	hidden.setAttribute('type','hidden')
+	assert.equal hidden.value, ''
+	hidden.value = null
+	assert.equal String(hidden), '<input type="hidden" value="">'
+	assert.equal String(<input type='radio' name='pick' value=''>), '<input type="radio" name="pick" value="">'
+
+check "the value of a textarea is its text" do
+	let node = make('textarea')
+	node.value = 'a < b'
+	assert.equal String(node), '<textarea>a &lt; b</textarea>'
+	assert.equal node.value, 'a < b'
+
+check "a text property sets the text of the element" do
+	let node = make('option')
+	node.text = 'One'
+	assert.equal String(node), '<option>One</option>'
+
+check "an element has the class of its DOM interface" do
+	let ns = 'http://www.w3.org/2000/svg'
+	assert.ok document.createElementNS(ns,'svg') isa SVGGraphicsElement
+	assert.ok document.createElementNS(ns,'unknown') isa SVGElement
+
+process.exit(1) if failed

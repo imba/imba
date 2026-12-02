@@ -2,6 +2,7 @@
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
 import {hashString} from '../../src/imba/dom/hash'
+import {hasExtensionSetter$} from 'imba/runtime'
 
 let failed = 0
 
@@ -28,6 +29,149 @@ check "a style property with a JavaScript name renders with its CSS name" do
 	el.style.cssFloat = 'left'
 	el.style.setProperty('--size','4px')
 	assert.equal String(el), '<div style="background-image: url(a.png);-webkit-line-clamp: 2;float: left;--size: 4px"></div>'
+
+check "an svg element sets innerHTML with its setter" do
+	let html = String(<svg viewBox='0 0 10 10' innerHTML='<path></path>'>)
+	assert.equal html, '<svg viewBox="0 0 10 10"><path></path></svg>'
+
+check "an svg element gets its content from the src setter" do
+	let icon = {type: 'svg', attributes: {viewBox: '0 0 24 24'}, content: '<path d="M1 1"></path>'}
+	assert.equal String(<svg src=icon>), '<svg viewBox="0 0 24 24"><path d="M1 1"></path></svg>'
+
+tag style-box
+	<self> 'x'
+
+check "style on a component is a property that writes the style attribute" do
+	let rule = 'color: red'
+	let html = String(<style-box style=rule>)
+	assert.ok html.indexOf(' style="color: red">x</style-box>') > 0, html
+
+check "a name of the attribute table sets its content attribute" do
+	assert.equal String(<td colspan=2>), '<td colspan="2"></td>'
+	assert.equal String(<input readonly=yes>), '<input readonly="">'
+	assert.equal String(<meta property='og:title'>), '<meta property="og:title">'
+
+check "a keyword attribute keeps a string and writes the keyword of a boolean" do
+	assert.equal String(<div translate='no'>), '<div translate="no"></div>'
+	assert.equal String(<div spellcheck=no>), '<div spellcheck="false"></div>'
+
+check "null removes an attribute of the table" do
+	let none = null
+	assert.equal String(<a href=none title=none>), '<a></a>'
+
+check "class= adds class names as flags do" do
+	let name = 'c'
+	assert.equal String(<div.a class="b">), '<div class="a b"></div>'
+	assert.equal String(<div.a class=name>), '<div class="a c"></div>'
+
+check "class= splits a literal at ASCII whitespace only" do
+	# the space in the literal is U+00A0, which is not ASCII whitespace
+	assert.equal String(<div class='one two'>), '<div class="one' + String.fromCharCode(160) + 'two"></div>'
+
+extend tag element
+	set badge value
+		setAttribute('data-badge',value)
+
+check "a name outside the attribute table sets a property and writes no attribute" do
+	let el = <div badge='new' tally=2>
+	assert.equal el.tally, 2
+	assert.equal String(el), '<div data-badge="new"></div>'
+
+check "a setter of a tag extension runs for a name of the attribute table" do
+	extend tag td
+		set itemprop value
+			setAttribute('data-item',value)
+		set abbr value
+			setAttribute('data-abbr',value)
+		set colSpan value
+			setAttribute('data-span',value)
+	assert.equal String(<td itemprop='x' abbr='a' colSpan=2>), '<td data-item="x" data-abbr="a" data-span="2"></td>'
+
+check "tabindex, spellCheck and contentEditable call the extension setter of their usual name" do
+	extend tag textarea
+		set tabIndex value
+			setAttribute('data-tab',value)
+		set spellcheck value
+			setAttribute('data-spell',value)
+		set contenteditable value
+			setAttribute('data-edit',value)
+	let html = String(<textarea tabindex=3 spellCheck=no contentEditable='true'>)
+	assert.equal html, '<textarea data-tab="3" data-spell="false" data-edit="true"></textarea>'
+
+mixin Tipped
+	set title value
+		setAttribute('data-tip',value)
+
+check "a setter that a mixin of a tag extension adds runs for a name of the attribute table" do
+	extend tag meter
+		isa Tipped
+	assert.equal String(<meter title='t'>), '<meter data-tip="t"></meter>'
+
+check "a mixin of a new class adds no setter of a class extension" do
+	class TippedItem
+		isa Tipped
+	assert.equal hasExtensionSetter$(new TippedItem,'title'), no
+	assert.equal hasExtensionSetter$(<meter>,'title'), yes
+
+check "a setter that Object.defineProperty adds is not a setter of a tag extension" do
+	let el = <meter>
+	let calls = []
+	let record = do(value) calls.push(value)
+	Object.defineProperty(el,'title',{set: record, configurable: yes})
+	el.attr$('title','t')
+	assert.deepEqual calls, []
+	assert.equal el.getAttribute('title'), 't'
+
+tag attr-probe
+	tip = 'a'
+	shown = yes
+
+	<self>
+		<div$box title=tip hidden=!shown spellcheck=shown>
+
+# Puts a proxy in the prototype chain of `el` that adds to `keys` each key that a search of the prototypes reads.
+def recordSearches el, keys
+	let read = do(target,key)
+		keys.push(key)
+		Reflect.getOwnPropertyDescriptor(target,key)
+	Object.setPrototypeOf(el,new Proxy(Object.getPrototypeOf(el),{getOwnPropertyDescriptor: read}))
+
+check "a changed attribute that no tag extension sets is written without a search of the prototypes" do
+	let el = <attr-probe>
+	let keys = []
+	recordSearches(el.$box,keys)
+	el.tip = 'b'
+	el.shown = no
+	el.render!
+	assert.deepEqual keys, []
+	assert.equal el.$box.getAttribute('title'), 'b'
+	assert.equal el.$box.getAttribute('hidden'), ''
+	assert.equal el.$box.getAttribute('spellcheck'), 'false'
+
+check "an attribute with a prefix writes its qualified name" do
+	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'
+	let el = <svg>
+	el.setAttributeNS('http://www.w3.org/1999/xlink','xlink:title','t')
+	assert.equal String(el), '<svg xlink:title="t"></svg>'
+	assert.equal el.getAttributeNS('http://www.w3.org/1999/xlink','title'), 't'
+
+tag null-comp
+
+check "null removes the attribute that a template writes with set$, setns$ or setAttr$" do
+	let none = null
+	assert.equal String(<div data-x=none style=none html:foo=none>), '<div></div>'
+	assert.equal String(<null-comp data-x=none aria-label=none for=none>), '<null-comp class="_ssr_"></null-comp>'
+	assert.equal String(<svg> <circle r=none xlink:href=none>), '<svg><circle></circle></svg>'
+
+check "setAttribute and className store the value as a string, as the browser does" do
+	let el = <div>
+	el.setAttribute('data-n',5)
+	el.setAttribute('title',null)
+	assert.equal el.getAttribute('data-n'), '5'
+	assert.equal String(el), '<div data-n="5" title="null"></div>'
+	let named = <div>
+	named.className = null
+	assert.equal String(named), '<div class="null"></div>'
 
 check "classList.remove removes the class name" do
 	let el = <div.a.b.c>

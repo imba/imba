@@ -83,6 +83,19 @@ add 'attrs', 'a-attrs', (do {name: 'Ada', num: 1, on: yes, off: no, tone: 'red',
 	S.id = 8
 	S.label = null
 
+# The value attribute holds the value of these inputs. A checkbox or a radio
+# button with no value attribute has the value 'on'.
+tag a-values
+	def render
+		<self>
+			<input type='checkbox' name='answer' value=S.empty>
+			<input type='radio' name='pick' value=S.empty>
+			<input type='hidden' name='token' value=S.token>
+
+add 'values', 'a-values', (do {empty: '', token: 't1'}), do
+	S.empty = 'x'
+	S.token = ''
+
 tag a-branches
 	def render
 		<self>
@@ -407,6 +420,31 @@ tag a-teleports
 			<span.after> "after {S.label}"
 
 add 'teleports', 'a-teleports', (do {label: 'Ada', hits: 0}), (do S.label = 'Eve')
+
+# Content set with `innerHTML=` and with the `src` of an `<svg>`: the server
+# writes the hash of the content in `data-ssr-h`. The browser keeps the server
+# nodes when it sets a value with the same hash.
+tag a-mark
+	def render
+		<self> <svg.mark src=S.mark>
+
+tag a-regions
+	def render
+		<self>
+			<article.md innerHTML=S.md>
+			<div.empty innerHTML=S.empty>
+			<span.ico innerHTML=S.icon>
+			<a-mark>
+			<p.after> "after {S.label}"
+
+const MD = '<h3>Start</h3>\n<p>Learn <b>Imba</b> with <a href="/docs?a=1&amp;b=2">the docs</a>.<br>Next line</p>\n<ul><li>one</li><li>two &amp; three</li></ul>'
+const MARK = {type: 'svg', attributes: {viewBox: '0 0 8 8', fill: 'none'}, content: '<rect width="8" height="8"></rect><circle cx="4" cy="4" r="2"></circle>'}
+const MARK2 = {type: 'svg', attributes: {viewBox: '0 0 8 8', fill: 'none'}, content: '<path d="M0 0L8 8"></path>'}
+
+add 'regions', 'a-regions', (do {md: MD, empty: '', icon: '<svg viewBox="0 0 10 10"><path d="M0 0h10v10z"></path></svg>', mark: MARK, label: 'Ada'}), do
+	S.label = 'Eve'
+	S.md = MD + '<p>new</p>'
+	S.mark = MARK2
 
 # A dynamic tag name that names a plain element
 tag a-dynname

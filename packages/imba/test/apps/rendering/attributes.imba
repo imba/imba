@@ -60,6 +60,153 @@ test 'spellcheck' do
 	let el5 = <div spellcheck="true">
 	eq el5.spellcheck, true
 
+test 'a name of the attribute table sets its content attribute' do
+	let cell = <td colspan=2>
+	eq cell.getAttribute('colspan'), '2'
+	let input = <input readonly=yes>
+	assert input.hasAttribute('readonly')
+	let meta = <meta property='og:title'>
+	eq meta.getAttribute('property'), 'og:title'
+
+test 'async=no stops the async state that a new script has with no attribute' do
+	let el = <script async=no>
+	eq el.async, no
+	let on = <script async>
+	eq on.getAttribute('async'), ''
+
+test 'a keyword attribute keeps a string' do
+	let el = <div translate='no'>
+	eq el.translate, false
+
+test 'null removes an attribute of the table' do
+	let none = null
+	let el = <a href=none title=none>
+	eq el.hasAttribute('href'), no
+	eq el.hasAttribute('title'), no
+
+test 'class= adds class names as flags do' do
+	let name = 'c'
+	let el = <div.a class="b">
+	eq el.className, 'a b'
+	let el2 = <div.a class=name>
+	assert el2.classList.contains('a')
+	assert el2.classList.contains('c')
+
+test 'class= splits a literal at ASCII whitespace only' do
+	# the space in the literal is U+00A0, which is not ASCII whitespace
+	let el = <div class='one two'>
+	eq el.classList.length, 1
+	eq el.className, 'one' + String.fromCharCode(160) + 'two'
+
+extend tag element
+	set badge value
+		setAttribute('data-badge',value)
+
+test 'a name outside the attribute table sets a property and writes no attribute' do
+	let el = <div badge='new' tally=2>
+	eq el.tally, 2
+	eq el.hasAttribute('tally'), no
+	eq el.getAttribute('data-badge'), 'new'
+
+test 'a setter of a tag extension runs for a name of the attribute table' do
+	extend tag td
+		set abbr value
+			setAttribute('data-abbr',value)
+		set colSpan value
+			setAttribute('data-span',value)
+	let el = <td abbr='a' colSpan=2>
+	eq el.getAttribute('data-abbr'), 'a'
+	eq el.getAttribute('data-span'), '2'
+
+test 'tabindex, spellCheck and contentEditable call the extension setter of their usual name' do
+	extend tag textarea
+		set tabIndex value
+			setAttribute('data-tab',value)
+		set spellcheck value
+			setAttribute('data-spell',value)
+		set contenteditable value
+			setAttribute('data-edit',value)
+	let el = <textarea tabindex=3 spellCheck=no contentEditable='true'>
+	eq el.getAttribute('data-tab'), '3'
+	eq el.getAttribute('data-spell'), 'false'
+	eq el.getAttribute('data-edit'), 'true'
+
+mixin Tipped
+	set title value
+		setAttribute('data-tip',value)
+
+test 'a setter that a mixin of a tag extension adds runs for a name of the attribute table' do
+	extend tag meter
+		isa Tipped
+	let el = <meter title='t'>
+	eq el.getAttribute('data-tip'), 't'
+	eq el.hasAttribute('title'), no
+
+tag attr-probe
+	tip = 'a'
+	shown = yes
+
+	<self>
+		<div$box title=tip hidden=!shown spellcheck=shown>
+
+# Puts a proxy in the prototype chain of `el` that adds to `keys` each key that a search of the prototypes reads.
+def recordSearches el, keys
+	let read = do(target,key)
+		keys.push(key)
+		Reflect.getOwnPropertyDescriptor(target,key)
+	Object.setPrototypeOf(el,new Proxy(Object.getPrototypeOf(el),{getOwnPropertyDescriptor: read}))
+
+test 'a changed attribute that no tag extension sets is written without a search of the prototypes' do
+	let el = imba.mount <attr-probe>
+	let keys = []
+	recordSearches(el.$box,keys)
+	el.tip = 'b'
+	el.shown = no
+	el.render!
+	eq keys.join(','), ''
+	eq el.$box.getAttribute('title'), 'b'
+	eq el.$box.getAttribute('hidden'), ''
+	eq el.$box.getAttribute('spellcheck'), 'false'
+
+test 'xlink:href on an svg element is in the XLink namespace' do
+	let svg = <svg> <use xlink:href='#a'>
+	let use = svg.firstElementChild
+	eq use.getAttributeNS('http://www.w3.org/1999/xlink','href'), '#a'
+	eq use.outerHTML, '<use xlink:href="#a"></use>'
+	let el = <div xlink:href='#b'>
+	eq el.getAttribute('xlink:href'), '#b'
+
+tag null-comp
+
+tag null-paths
+	value = 'v'
+
+	<self>
+		<div$div data-x=value style=value html:foo=value>
+		<null-comp$comp data-x=value aria-label=value for=value>
+		<svg> <circle$circle r=value xlink:href=value>
+
+def nullPathsHave el, has
+	for name in ['data-x','style','foo']
+		eq el.$div.hasAttribute(name), has
+	for name in ['data-x','aria-label','for']
+		eq el.$comp.hasAttribute(name), has
+	eq el.$circle.hasAttribute('r'), has
+	eq el.$circle.hasAttributeNS('http://www.w3.org/1999/xlink','href'), has
+
+test 'null and undefined remove the attribute that a template writes with set$, setns$ or setAttr$' do
+	let el = imba.mount <null-paths>
+	nullPathsHave(el,yes)
+	el.value = null
+	el.render!
+	nullPathsHave(el,no)
+	el.value = 'w'
+	el.render!
+	nullPathsHave(el,yes)
+	el.value = undefined
+	el.render!
+	nullPathsHave(el,no)
+
 let optionalSetterCalls = []
 
 extend tag element
