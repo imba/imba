@@ -643,6 +643,10 @@ def writeChildren el, out, from
 # Shared by all elements that have no attributes. setAttribute replaces it.
 const NO_ATTRIBUTES = Object.freeze({})
 
+# The key of the class names of an element as one string. A `#name` field has
+# the key `Symbol.for('#name')`, which a field of a tag can also have.
+const CLASS_TEXT = Symbol('classText')
+
 export class Element < Node
 
 	def constructor name
@@ -656,12 +660,13 @@ export class Element < Node
 		console.warn 'Element#emit not supported on node'
 		return
 
-	# The class names are one string (#cls) until code reads classList.
+	# The class names are one string (CLASS_TEXT) until code reads classList.
 	# Then the DOMTokenList holds them.
 	get classList
 		unless ##classList
-			##classList = new DOMTokenList(self, #cls ? #cls.split(' ') : [])
-			#cls = null
+			let text = self[CLASS_TEXT]
+			##classList = new DOMTokenList(self, text ? text.split(' ') : [])
+			self[CLASS_TEXT] = null
 		##classList
 
 	get style
@@ -794,7 +799,8 @@ export class Element < Node
 		let typ = self.nodeName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
-		let cls = ##classList ? ##classList.toString! : (#cls ? #cls.trim! : '')
+		let text = self[CLASS_TEXT]
+		let cls = ##classList ? ##classList.toString! : (text ? text.trim! : '')
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
@@ -877,13 +883,14 @@ export class Element < Node
 		return null
 
 	get className
-		##classList ? ##classList.toString() : (#cls ? #cls.trim() : '')
+		let text = self[CLASS_TEXT]
+		##classList ? ##classList.toString() : (text ? text.trim() : '')
 
 	set className value
 		if ##classList
 			##classList.classes = (value or '').split(' ')
 		else
-			#cls = value or ''
+			self[CLASS_TEXT] = value or ''
 
 	def log ...params
 		console.log(...params)
