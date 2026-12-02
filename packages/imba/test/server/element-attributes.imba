@@ -111,7 +111,8 @@ check "an empty style attribute is an attribute, also after code reads style" do
 	assert.strictEqual el.getAttribute('style'), ''
 	assert.equal el.hasAttribute('style'), yes
 	assert.equal String(el), '<div style=""></div>'
-	assert.ok el.style
+	let style = el.style
+	assert.equal el.style, style
 	assert.strictEqual el.getAttribute('style'), ''
 	assert.equal String(el), '<div style=""></div>'
 	el.removeAttribute('style')
