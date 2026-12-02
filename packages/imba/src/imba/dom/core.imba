@@ -1046,8 +1046,9 @@ def renderDeferred comp
 # markers, a Text node that follows another Text node, or that is empty, gets
 # `<!--|-->` first, so the browser parser keeps one node for each.
 # When the writer stops in a child (renderStream), this adds the place after
-# that child to `out.frames`. `name` is the local name of `el`.
-def writeChildren el, out, from, name = el.localName
+# that child to `out.frames`. `name` is the local name of `el`. In a script or
+# a style, `text` comes before the children and is escaped with their text.
+def writeChildren el, out, from, name = el.localName, text = ''
 	let nodes = el.childNodes
 	let len = nodes.length
 	let i = from
@@ -1056,7 +1057,6 @@ def writeChildren el, out, from, name = el.localName
 	unless adoptMarks and !textOnlyElements[name]
 		# Adjacent text children are escaped as one string:
 		# in a script or a style, each of them can hold a part of an end tag.
-		let text = ""
 		while i < len
 			let item = nodes[i++]
 			if typeof item == 'string'
@@ -1341,8 +1341,13 @@ export class Element < Node
 	# Appends the HTML of the children to `out.html`. The HTML that innerHTML
 	# set comes first, then the nodes that were added after it. `name` is the
 	# local name of the element.
-	def #writeInner out, name
-		out.html += #innerHTML if #innerHTML
+	def #writeInner out, name = self.localName
+		let html = #innerHTML
+		# In a script or a style, the HTML and the text after it are escaped as
+		# one string, as two adjacent texts are: together they can end the element.
+		if html and (name == 'script' or name == 'style') and self.childNodes.length
+			return writeChildren(self,out,0,name,String(html))
+		out.html += html if html
 		writeChildren(self,out,0,name)
 
 	# Appends the HTML of the element and its children to `out.html`.

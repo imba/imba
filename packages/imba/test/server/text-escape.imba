@@ -86,6 +86,18 @@ check "two text children cannot together end a script or style element" do
 	html = String(style)
 	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
 
+check "the HTML of innerHTML and a text after it cannot together end a script or style element" do
+	let script = <script>
+	script.innerHTML = 'let s = "</scr'
+	script.appendChild(document.createTextNode('ipt><script>alert(1)</script>"'))
+	let html = String(script)
+	assert.equal html.indexOf('</script'), html.length - '</script>'.length, html
+	let style = <style>
+	style.innerHTML = '.a::after \{ content: "</sty'
+	style.appendChild(document.createTextNode('le><script>alert(1)</script>"; \}'))
+	html = String(style)
+	assert.equal html.indexOf('</style'), html.length - '</style>'.length, html
+
 check "style text keeps the case of an escaped end tag" do
 	let rule = '.a::after \{ content: "</STYLE>"; \}'
 	let html = String(<style> rule)
