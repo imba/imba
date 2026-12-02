@@ -640,13 +640,15 @@ const NO_NODES = Object.freeze([])
 # Gives the node that append, prepend, before, after, replaceWith and
 # replaceChildren insert, as in the DOM standard: a string becomes a text
 # node, and two or more nodes go into a fragment. No nodes give null.
+# It converts all strings before it moves a node, so a failed conversion
+# leaves the tree as it was.
 def nodeFrom items
 	return null unless items.length
-	if items.length == 1
-		return items[0] isa Node ? items[0] : new Text(String(items[0]))
+	let nodes = items.map do(item) item isa Node ? item : new Text(String(item))
+	return nodes[0] if nodes.length == 1
 	let frag = new DocumentFragment
-	for item in items
-		frag.appendChild(item isa Node ? item : new Text(String(item)))
+	for node in nodes
+		frag.appendChild(node)
 	return frag
 
 # Gives the first sibling after `node` that is not in `nodes`.
@@ -1302,8 +1304,8 @@ export class Element < Node
 
 	# Replaces the children with one text node, as in the browser.
 	set textContent value
-		#clearChildren!
 		let text = value == null ? '' : String(value)
+		#clearChildren!
 		self.appendChild(new Text(text)) if text
 
 	get children
@@ -1610,8 +1612,8 @@ export class HTMLElement < Element
 
 	# Sets the text, with a `br` element for each line break, as in the browser.
 	set innerText value
-		#clearChildren!
 		let parts = (value == null ? '' : String(value)).split(/\r\n|\r|\n/)
+		#clearChildren!
 		for part,i in parts
 			self.appendChild(doc.createElement('br')) if i > 0
 			self.appendChild(new Text(part)) if part

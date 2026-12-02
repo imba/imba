@@ -166,6 +166,24 @@ check "innerText sets the text with a br element for each line break" do
 	assert.equal String(el), '<div>one<br>two<br>three<br></div>'
 	assert.equal el.innerText, 'onetwothree'
 
+class NoString
+	def toString
+		throw new Error('no string')
+
+check "a value that cannot become a string throws before a node moves or a child is removed" do
+	let el = <p> <b> "kept"
+	let b = el.firstChild
+	assert.equal throws(do el.textContent = new NoString), 'Error'
+	assert.equal throws(do el.innerText = new NoString), 'Error'
+	assert.equal throws(do el.replaceChildren('x',new NoString)), 'Error'
+	assert.equal el.firstChild, b
+	let list = <ul>
+	let item = <li>
+	list.appendChild(item)
+	assert.equal throws(do el.append(item,new NoString)), 'Error'
+	assert.equal item.parentNode, list
+	assert.equal String(el), '<p><b>kept</b></p>'
+
 check "innerHTML replaces the children, and nodes added later follow its HTML" do
 	let el = <div> <b> "old"
 	let old = el.firstChild
