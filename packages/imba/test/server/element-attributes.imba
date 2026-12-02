@@ -29,6 +29,16 @@ check "a missing attribute gives null, also for the name of an Object member" do
 	assert.strictEqual el.hasAttribute('toString'), no
 	assert.strictEqual el.getAttributeNS(null,'title'), null
 
+check "__proto__ is an attribute name as any other" do
+	let el = <div>
+	el.setAttribute('__proto__','literal')
+	assert.equal el.getAttribute('__proto__'), 'literal'
+	assert.equal el.hasAttribute('__proto__'), yes
+	assert.equal String(el), '<div __proto__="literal"></div>'
+	el.removeAttribute('__proto__')
+	assert.equal el.hasAttribute('__proto__'), no
+	assert.equal String(el), '<div></div>'
+
 check "an HTML element stores attribute names in lowercase, an SVG element keeps the case" do
 	let el = <div>
 	el.setAttribute('Title','x')

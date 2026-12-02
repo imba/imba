@@ -156,7 +156,8 @@ def storeAttribute el, name, value
 		setClassText(el,value)
 		return
 	el.##style.#clear! if name == 'style' and el.##style
-	el.attributes = {} if el.attributes === NO_ATTRIBUTES
+	# With no prototype, a name such as `__proto__` is an own key as any other.
+	el.attributes = Object.create(null) if el.attributes === NO_ATTRIBUTES
 	el.attributes[name] = value
 	return
 
