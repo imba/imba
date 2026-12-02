@@ -82,6 +82,17 @@ check "a setter of a tag extension runs for a name of the attribute table" do
 			setAttribute('data-span',value)
 	assert.equal String(<td itemprop='x' abbr='a' colSpan=2>), '<td data-item="x" data-abbr="a" data-span="2"></td>'
 
+check "tabindex, spellCheck and contentEditable call the extension setter of their usual name" do
+	extend tag textarea
+		set tabIndex value
+			setAttribute('data-tab',value)
+		set spellcheck value
+			setAttribute('data-spell',value)
+		set contenteditable value
+			setAttribute('data-edit',value)
+	let html = String(<textarea tabindex=3 spellCheck=no contentEditable='true'>)
+	assert.equal html, '<textarea data-tab="3" data-spell="false" data-edit="true"></textarea>'
+
 check "an attribute with a prefix writes its qualified name" do
 	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'
 	let el = <svg>

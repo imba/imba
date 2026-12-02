@@ -15367,6 +15367,18 @@ class TagAttr extends TagPart {
 
     let key = this._key;
 
+    // A setter of a tag extension for these names has the name on the right,
+    // also for a name of the attribute table.
+    if (key == "tabindex") {
+      key = "tabIndex";
+    } else if (key == "spellCheck") {
+      // the idl property is lowercase - el.spellCheck would be an expando
+      key = "spellcheck";
+    } else if (key == "contentEditable") {
+      // route through set$ / setAttribute like the lowercase form
+      key = "contenteditable";
+    }
+
     if (
       key == "value" &&
       idx$(this._tag._tagName, [
@@ -15414,16 +15426,6 @@ class TagAttr extends TagPart {
           return "" + tref + ".attr$(" + name + "," + val + ext + ")";
         }
       }
-    }
-
-    if (key == "tabindex") {
-      key = "tabIndex";
-    } else if (key == "spellCheck") {
-      // the idl property is lowercase - el.spellCheck would be an expando
-      key = "spellcheck";
-    } else if (key == "contentEditable") {
-      // route through set$ / setAttribute like the lowercase form
-      key = "contenteditable";
     }
 
     if (this._ns == "css") {

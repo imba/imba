@@ -112,6 +112,19 @@ test 'a setter of a tag extension runs for a name of the attribute table' do
 	eq el.getAttribute('data-abbr'), 'a'
 	eq el.getAttribute('data-span'), '2'
 
+test 'tabindex, spellCheck and contentEditable call the extension setter of their usual name' do
+	extend tag textarea
+		set tabIndex value
+			setAttribute('data-tab',value)
+		set spellcheck value
+			setAttribute('data-spell',value)
+		set contenteditable value
+			setAttribute('data-edit',value)
+	let el = <textarea tabindex=3 spellCheck=no contentEditable='true'>
+	eq el.getAttribute('data-tab'), '3'
+	eq el.getAttribute('data-spell'), 'false'
+	eq el.getAttribute('data-edit'), 'true'
+
 test 'xlink:href on an svg element is in the XLink namespace' do
 	let svg = <svg> <use xlink:href='#a'>
 	let use = svg.firstElementChild
