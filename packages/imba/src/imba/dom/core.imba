@@ -721,6 +721,11 @@ def checkHierarchy parent, node
 		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
 	return
 
+# Gives the error of the element query `method`, such as querySelector, when
+# code calls it with `arg`.
+def noElementQuery method, arg
+	new Error("element.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
+
 # Removes the children of the fragment `frag` and returns them in order.
 def takeChildren frag
 	let nodes = frag.childNodes.slice(0)
@@ -1617,6 +1622,26 @@ export class Element < Node
 		#clearChildren!
 		self.appendChild(node) if node
 		return
+
+	# The server DOM does not query elements. These queries throw an error that
+	# names the call and its argument.
+	def matches selectors
+		throw noElementQuery('matches',selectors)
+
+	def closest selectors
+		throw noElementQuery('closest',selectors)
+
+	def querySelector selectors
+		throw noElementQuery('querySelector',selectors)
+
+	def querySelectorAll selectors
+		throw noElementQuery('querySelectorAll',selectors)
+
+	def getElementsByTagName name
+		throw noElementQuery('getElementsByTagName',name)
+
+	def getElementsByClassName names
+		throw noElementQuery('getElementsByClassName',names)
 
 	get outerHTML
 		let out = new HTMLWriter
