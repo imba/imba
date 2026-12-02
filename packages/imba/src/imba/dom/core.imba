@@ -1353,13 +1353,14 @@ export def defineTag name, klass, options = {}
 ###
 Renders the node that `create` returns in slices of `o.budget` ms (default 5),
 and calls `write` with its HTML in document order. A component that would
-render after the end of a slice renders in a later slice. Between two slices
-this awaits `o.pause` (default: setImmediate), so that other work on the event
-loop can run. When `write` returns a promise (for example to wait for a
-socket), the next slice waits for it. With `adoptable: yes`, the HTML has the
-adoption marks, as in `writeHTML`. The chunks together are the HTML that
-`writeHTML` gives with the same option, when no render uses state that a later
-render changes. Returns {slices, longest, first, total} in ms.
+render after the end of a slice renders in a later slice. After a slice that
+is past its deadline, this awaits `o.pause` (default: setImmediate), so that
+other work on the event loop can run. When `write` returns a promise (for
+example to wait for a socket), the next slice also waits for it. With
+`adoptable: yes`, the HTML has the adoption marks, as in `writeHTML`. The
+chunks together are the HTML that `writeHTML` gives with the same option, when
+no render uses state that a later render changes. Returns {slices, longest,
+first, total} in ms.
 ###
 export def renderStream create, write, o = {}
 	let budget = o.budget ?? 5
@@ -1412,10 +1413,15 @@ export def renderStream create, write, o = {}
 			let comp = out.stop
 			out.stop = null
 			send!
-			if waiting or global.performance.now! > deadline
+			let late = global.performance.now! > deadline
+			if waiting or late
 				endSlice!
-				await (waiting or pause!)
-				waiting = null
+				if waiting
+					await waiting
+					waiting = null
+				# A promise from write can be fulfilled already, and then
+				# no other work runs before the next slice.
+				await pause! if late
 				slices++
 				startSlice!
 			renderDeferred(comp) if deferred.has(comp)

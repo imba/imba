@@ -161,6 +161,18 @@ def main
 		assert.equal state.overlaps, 0
 		assert.equal chunks.join(''), once
 
+	await check "a render in slices lets other work run after a late slice when write returns a fulfilled promise" do
+		let ran = no
+		global.setImmediate do ran = yes
+		let chunks = []
+		let write = do(chunk)
+			chunks.push(chunk)
+			Promise.resolve!
+		# the root is not a component, so each slice gives write some HTML
+		await renderStream((do <main> <stream-page>), write, budget: 0)
+		assert.ok ran
+		assert.equal chunks.join(''), String(<main> <stream-page>)
+
 	await check "a String call in a render during a slice writes the rendered component" do
 		let once = String(<stream-copy>)
 		assert.ok once.indexOf('<b>inner</b>') > 0, once
