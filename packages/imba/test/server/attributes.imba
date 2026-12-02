@@ -2,6 +2,7 @@
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
 import {hashString} from '../../src/imba/dom/hash'
+import {hasExtensionSetter$} from 'imba/runtime'
 
 let failed = 0
 
@@ -96,6 +97,56 @@ check "tabindex, spellCheck and contentEditable call the extension setter of the
 			setAttribute('data-edit',value)
 	let html = String(<textarea tabindex=3 spellCheck=no contentEditable='true'>)
 	assert.equal html, '<textarea data-tab="3" data-spell="false" data-edit="true"></textarea>'
+
+mixin Tipped
+	set title value
+		setAttribute('data-tip',value)
+
+check "a setter that a mixin of a tag extension adds runs for a name of the attribute table" do
+	extend tag meter
+		isa Tipped
+	assert.equal String(<meter title='t'>), '<meter data-tip="t"></meter>'
+
+check "a mixin of a new class adds no setter of a class extension" do
+	class TippedItem
+		isa Tipped
+	assert.equal hasExtensionSetter$(new TippedItem,'title'), no
+	assert.equal hasExtensionSetter$(<meter>,'title'), yes
+
+check "a setter that Object.defineProperty adds is not a setter of a tag extension" do
+	let el = <meter>
+	let calls = []
+	let record = do(value) calls.push(value)
+	Object.defineProperty(el,'title',{set: record, configurable: yes})
+	el.attr$('title','t')
+	assert.deepEqual calls, []
+	assert.equal el.getAttribute('title'), 't'
+
+tag attr-probe
+	tip = 'a'
+	shown = yes
+
+	<self>
+		<div$box title=tip hidden=!shown spellcheck=shown>
+
+# Puts a proxy in the prototype chain of `el` that adds to `keys` each key that a search of the prototypes reads.
+def recordSearches el, keys
+	let read = do(target,key)
+		keys.push(key)
+		Reflect.getOwnPropertyDescriptor(target,key)
+	Object.setPrototypeOf(el,new Proxy(Object.getPrototypeOf(el),{getOwnPropertyDescriptor: read}))
+
+check "a changed attribute that no tag extension sets is written without a search of the prototypes" do
+	let el = <attr-probe>
+	let keys = []
+	recordSearches(el.$box,keys)
+	el.tip = 'b'
+	el.shown = no
+	el.render!
+	assert.deepEqual keys, []
+	assert.equal el.$box.getAttribute('title'), 'b'
+	assert.equal el.$box.getAttribute('hidden'), ''
+	assert.equal el.$box.getAttribute('spellcheck'), 'false'
 
 check "an attribute with a prefix writes its qualified name" do
 	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'

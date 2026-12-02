@@ -11,6 +11,7 @@ import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {getDeepPropertyDescriptor} from '../utils'
+import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString} from './hash'
 
 const manifest = {}
@@ -1561,12 +1562,6 @@ export class Element < Node
 			self[key] = value
 		return
 
-	# Returns yes if a tag extension defines the setter `key` for this element.
-	# The IDL properties of this file are enumerable, as in the browser; the accessors of a class are not.
-	def extensionSets$ key
-		let desc = getDeepPropertyDescriptor(this,key,Element)
-		return !!(desc and desc.set and !desc.enumerable)
-
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	def setAttr$ name, value
 		value == null ? removeAttribute(name) : setAttribute(name,value)
@@ -1575,7 +1570,7 @@ export class Element < Node
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	# If a tag extension defines the setter `key`, the setter gets the value.
 	def attr$ name, value, key = name
-		if extensionSets$(key)
+		if hasExtensionSetter$(self,key)
 			self[key] = value
 		else
 			setAttr$(name,value)
@@ -1584,7 +1579,7 @@ export class Element < Node
 	# Sets the boolean attribute `name`: a false value removes it, and a string is the attribute text.
 	# If a tag extension defines the setter `key`, the setter gets the value.
 	def attrBool$ name, value, key = name
-		if extensionSets$(key)
+		if hasExtensionSetter$(self,key)
 			self[key] = value
 		elif value
 			setAttribute(name,typeof value == 'string' ? value : '')
@@ -1596,7 +1591,7 @@ export class Element < Node
 	# A string is the attribute text. `null` and `undefined` remove the attribute.
 	# If a tag extension defines the setter `key`, the setter gets the value.
 	def attrKeyword$ name, value, on, off, key = name
-		if extensionSets$(key)
+		if hasExtensionSetter$(self,key)
 			self[key] = value
 		elif value == null
 			removeAttribute(name)

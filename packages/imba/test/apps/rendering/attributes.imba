@@ -131,6 +131,43 @@ test 'tabindex, spellCheck and contentEditable call the extension setter of thei
 	eq el.getAttribute('data-spell'), 'false'
 	eq el.getAttribute('data-edit'), 'true'
 
+mixin Tipped
+	set title value
+		setAttribute('data-tip',value)
+
+test 'a setter that a mixin of a tag extension adds runs for a name of the attribute table' do
+	extend tag meter
+		isa Tipped
+	let el = <meter title='t'>
+	eq el.getAttribute('data-tip'), 't'
+	eq el.hasAttribute('title'), no
+
+tag attr-probe
+	tip = 'a'
+	shown = yes
+
+	<self>
+		<div$box title=tip hidden=!shown spellcheck=shown>
+
+# Puts a proxy in the prototype chain of `el` that adds to `keys` each key that a search of the prototypes reads.
+def recordSearches el, keys
+	let read = do(target,key)
+		keys.push(key)
+		Reflect.getOwnPropertyDescriptor(target,key)
+	Object.setPrototypeOf(el,new Proxy(Object.getPrototypeOf(el),{getOwnPropertyDescriptor: read}))
+
+test 'a changed attribute that no tag extension sets is written without a search of the prototypes' do
+	let el = imba.mount <attr-probe>
+	let keys = []
+	recordSearches(el.$box,keys)
+	el.tip = 'b'
+	el.shown = no
+	el.render!
+	eq keys.join(','), ''
+	eq el.$box.getAttribute('title'), 'b'
+	eq el.$box.getAttribute('hidden'), ''
+	eq el.$box.getAttribute('spellcheck'), 'false'
+
 test 'xlink:href on an svg element is in the XLink namespace' do
 	let svg = <svg> <use xlink:href='#a'>
 	let use = svg.firstElementChild

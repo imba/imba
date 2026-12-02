@@ -2,6 +2,7 @@
 
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
+import {hasExtensionSetter$} from 'imba/runtime'
 import {RenderContext,createRenderContext,renderer} from './context'
 import {claim,claimDOM} from './claim-state'
 
@@ -431,12 +432,6 @@ extend class Element
 			self[key] = value
 		return
 
-	# Returns yes if a tag extension defines the setter `key` for this element.
-	# The properties of the DOM interfaces are enumerable; the accessors of a class are not.
-	def extensionSets$ key
-		let desc = getDeepPropertyDescriptor(this,key,Element)
-		return !!(desc and desc.set and !desc.enumerable)
-
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	def setAttr$ name, value
 		value == null ? removeAttribute(name) : setAttribute(name,value)
@@ -445,7 +440,7 @@ extend class Element
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	# If a tag extension defines the setter `key`, the setter gets the value.
 	def attr$ name, value, key = name
-		if extensionSets$(key)
+		if hasExtensionSetter$(self,key)
 			self[key] = value
 		else
 			setAttr$(name,value)
@@ -454,7 +449,7 @@ extend class Element
 	# Sets the boolean attribute `name`: a false value removes it, and a string is the attribute text.
 	# If a tag extension defines the setter `key`, the setter gets the value.
 	def attrBool$ name, value, key = name
-		if extensionSets$(key)
+		if hasExtensionSetter$(self,key)
 			self[key] = value
 		elif value
 			setAttribute(name,typeof value == 'string' ? value : '')
@@ -466,7 +461,7 @@ extend class Element
 	# A string is the attribute text. `null` and `undefined` remove the attribute.
 	# If a tag extension defines the setter `key`, the setter gets the value.
 	def attrKeyword$ name, value, on, off, key = name
-		if extensionSets$(key)
+		if hasExtensionSetter$(self,key)
 			self[key] = value
 		elif value == null
 			removeAttribute(name)
