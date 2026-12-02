@@ -53,6 +53,16 @@ check "createElement keeps nothing for a tag name that is not known" do
 	let kept = heapUsed! - before
 	assert.ok kept < 2000000, "{kept} bytes kept"
 
+check "createElementNS keeps nothing for an SVG tag name that is not known" do
+	let ns = 'http://www.w3.org/2000/svg'
+	for i in [0 ... 1000]
+		document.createElementNS(ns,"first-svg-name-{i}")
+	let before = heapUsed!
+	for i in [0 ... 100000]
+		document.createElementNS(ns,"unknown-svg-name-{i}")
+	let kept = heapUsed! - before
+	assert.ok kept < 2000000, "{kept} bytes kept"
+
 tag hooks-page
 	def render
 		<self>

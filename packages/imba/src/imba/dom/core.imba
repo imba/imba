@@ -10,11 +10,16 @@ import {ELEMENTS,INTERFACES} from './schema.mjs'
 import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
-import {getDeepPropertyDescriptor} from '../utils'
 import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString} from './hash'
 
 const manifest = {}
+
+# Called on an object with a key, these give the setter and the getter of the
+# closest property `key` of the object and its prototypes. A data property gives
+# undefined.
+const lookupSetter = Object.prototype.__lookupSetter__
+const lookupGetter = Object.prototype.__lookupGetter__
 
 # The `use_*` functions of the runtime record the features that the program uses here.
 global.imba ||= {}
@@ -75,8 +80,9 @@ export const CUSTOM_TYPES = {}
 const TYPES = {}
 
 # The element class of each tag name of the schema and of each defined tag,
-# after createElement resolved the name. defineTag removes the entries of the
-# names that it defines. It has no prototype, so that a name such as
+# after createElement resolved the name. createElementNS keeps the classes of
+# SVG elements as `svg_` and the local name. defineTag removes the entries of
+# the names that it defines. It has no prototype, so that a name such as
 # `constructor` finds no member of Object.
 const ELEMENT_CLASSES = Object.create(null)
 
@@ -400,7 +406,12 @@ export class Document
 
 	def createElementNS ns, name
 		if ns == "http://www.w3.org/2000/svg"
-			let typ = getTagType('svg_'+name)
+			let key = 'svg_' + name
+			let typ = ELEMENT_CLASSES[key]
+			unless typ
+				typ = getTagType(key)
+				# As in createElement, the class of an unknown name is not kept.
+				ELEMENT_CLASSES[key] = typ if TYPES[key] or ELEMENTS['svg:' + name]
 			let el = new typ
 			el.#elementName = name
 			return el
@@ -523,12 +534,16 @@ def asciiUppercase name
 # The node name of each local name of an HTML element: `div` gives `DIV`.
 const HTML_NODE_NAMES = Object.create(null)
 
+const NON_ASCII = /[^\x00-\x7f]/
+
 # Gives `name` in ASCII lowercase.
 def asciiLowercase name
 	let i = name.length
 	while i > 0
 		let code = name.charCodeAt(--i)
 		if code <= 90 and code >= 65
+			# toLowerCase also changes the letters outside ASCII
+			return name.toLowerCase! unless NON_ASCII.test(name)
 			return name.replace(/[A-Z]+/g) do(m) m.toLowerCase!
 	return name
 
@@ -1457,13 +1472,19 @@ export class Element < Node
 		out.html += '>'
 		return if voidElements[typ]
 
-		let start = out.html.length
 		out.depth++
-		self.#writeInner(out,typ,hash)
+		if leadingNewlineElements[typ]
+			# The HTML parser drops a line feed right after the start tag. The
+			# content goes into its own string, because a read of the first
+			# character copies all of the string.
+			let before = out.html
+			out.html = ''
+			self.#writeInner(out,typ,hash)
+			let inner = out.html
+			out.html = before + (inner.charCodeAt(0) === 10 ? '\n' : '') + inner
+		else
+			self.#writeInner(out,typ,hash)
 		out.depth--
-		# the HTML parser drops a line feed right after the start tag
-		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
-			out.html = out.html.slice(0,start) + '\n' + out.html.slice(start)
 		if out.stop
 			# renderStream writes the end tag when it goes on after the stop
 			out.frames[out.frames.length - 1].end = '</' + typ + '>'
@@ -1551,15 +1572,15 @@ export class Element < Node
 		self.className = ((flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
 
 	def set$ key, value
-		let desc = getDeepPropertyDescriptor(this,key,Element)
-		if !desc or !desc.set
+		unless lookupSetter.call(this,key)
 			setAttr$(key,value)
-		else
-			if (value === 'true' or value === 'false') and desc.get and typeof desc.get.call(this) == 'boolean'
-				# Boolean IDL properties like spellcheck make any non-empty string
-				# (also 'false') true, so the strings become booleans.
-				value = value === 'true'
-			self[key] = value
+			return
+		if value === 'true' or value === 'false'
+			let getter = lookupGetter.call(this,key)
+			# Boolean IDL properties like spellcheck make any non-empty string
+			# (also 'false') true, so the strings become booleans.
+			value = value === 'true' if getter and typeof getter.call(this) == 'boolean'
+		self[key] = value
 		return
 
 	# Sets the attribute `name`. `null` and `undefined` remove it.
