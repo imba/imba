@@ -579,8 +579,10 @@ def renderDeferred comp
 	serverSlice.deferred.delete(comp)
 	let prev = serverSlice.current
 	serverSlice.current = comp
-	comp.commit!
-	serverSlice.current = prev
+	try
+		comp.commit!
+	finally
+		serverSlice.current = prev
 	return
 
 # Appends the HTML of `node` to `out.html` with its #writeHTML method. A

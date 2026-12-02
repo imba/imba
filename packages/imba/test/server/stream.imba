@@ -1,7 +1,7 @@
 # Checks the server render in slices (renderStream in src/imba/dom/core.imba).
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
-import {renderStream,writeHTML,document} from '../../src/imba/dom/core'
+import {renderStream,writeHTML,document,serverSlice} from '../../src/imba/dom/core'
 
 let failed = 0
 
@@ -61,6 +61,10 @@ tag stream-box
 	<self>
 		<p> <stream-inner>
 		<slot>
+
+tag stream-error
+	def render
+		throw new Error('render failed')
 
 # A tag that writes its server HTML in its own #writeHTML method.
 tag stream-writer
@@ -185,6 +189,11 @@ def main
 		let chunks = await stream(create)
 		await second
 		assert.equal chunks.join(''), once
+
+	await check "a render in slices that throws in a deferred render keeps no component as the current one" do
+		await assert.rejects(stream(do <div> <stream-error>), /render failed/)
+		assert.equal serverSlice.current, null
+		assert.equal serverSlice.active, no
 
 	await check "renderStream does not render an html element" do
 		await assert.rejects(stream(do <html> <body> "x"), /renderStream does not support an <html> element/)
