@@ -122,24 +122,34 @@ extend class HTMLSelectElement
 		$$value = for o in self.selectedOptions
 			o.richValue
 
-	def syncValue
-		let model = self.data
-
+	# Selects the options whose rich value is `model`. With `multiple`, `model`
+	# is a list of rich values. Gives the rich values of the selected options.
+	# Without `multiple`, gives null when no option has `model`: then the
+	# selection does not change.
+	def #selectValue model
 		if self.multiple
-			let vals = []
-			for option,i in (self.options or [])
-				let val = option.richValue
-				let sel = bindHas(model,val)
-				option.selected = sel
-				vals.push(val) if sel
-			$$value = vals
+			let values = []
+			for option in self.options
+				let value = option.richValue
+				let selected = bindHas(model,value)
+				option.selected = selected
+				values.push(value) if selected
+			return values
 
-		else
-			for option,i in (self.options or [])
-				let val = option.richValue
-				if val == model
-					$$value = [val]
-					break self.selectedIndex = i
+		for option,i in self.options
+			let value = option.richValue
+			if value == model
+				self.selectedIndex = i
+				return [value]
+		return null
+
+	def setRichValue value
+		#selectValue(value)
+		return
+
+	def syncValue
+		let values = #selectValue(self.data)
+		$$value = values if values
 		return
 
 	def #afterVisit
