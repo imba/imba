@@ -22,13 +22,6 @@ let asl = null
 
 export class Location < URL
 
-export class Window
-	get document
-		#document ||= new self.Document(self)
-
-	get location
-		self.document.location
-
 export def use_window
 	global.imba.uses_window = yes
 	yes
@@ -77,6 +70,12 @@ export const customElements = new CustomElementRegistry
 
 export const CUSTOM_TYPES = {}
 
+# The element class of each tag name of the schema and of each defined tag,
+# after createElement resolved the name. defineTag removes the entries of the
+# names that it defines. It has no prototype, so that a name such as
+# `constructor` finds no member of Object.
+const ELEMENT_CLASSES = Object.create(null)
+
 export def getTagType typ, klass
 
 	let name = typ
@@ -91,6 +90,7 @@ export def getTagType typ, klass
 
 	if typ and !typ.klass
 		class element < getTagType(typ.up)
+		Object.defineProperty(element,'name',value: typ.name)
 		typ.klass = element
 
 	if typ and !typ.idl
@@ -132,14 +132,19 @@ export def getSuperTagType name, klass, cmp
 
 	return typ
 
+# The HTML parser changes each carriage return to a line feed, so a carriage
+# return is written as a character reference.
+const ESCAPES = {'&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;', '\r': '&#13;'}
+const escapeChar = do(c) ESCAPES[c]
+const ATTR_SPECIAL = /[&"\r]/
+const ATTR_SPECIAL_ALL = /[&"\r]/g
+const TEXT_SPECIAL = /[&"<>\r]/
+const TEXT_SPECIAL_ALL = /[&"<>\r]/g
+
 const escapeAttributeValue = do(val)
 	let str = typeof val == 'string' ? val : String(val)
-	if str.indexOf('&') >= 0
-		str = str.replace(/\&/g,"&amp;")
-	if str.indexOf('"') >= 0
-		str = str.replace(/\"/g,"&quot;")
-	if str.indexOf('\r') >= 0
-		str = str.replace(/\r/g,"&#13;")
+	if ATTR_SPECIAL.test(str)
+		str = str.replace(ATTR_SPECIAL_ALL,escapeChar)
 	return str
 
 # Text of a script or style element must not end the element early.
@@ -157,17 +162,8 @@ const escapeTextContent = do(val, nodeName)
 	if nodeName == 'script' or nodeName == 'style'
 		return escapeRawText(str,nodeName)
 
-	if str.indexOf('&') >= 0
-		str = str.replace(/\&/g,"&amp;")
-	if str.indexOf('"') >= 0
-		str = str.replace(/\"/g,"&quot;")
-	if str.indexOf('<') >= 0
-		str = str.replace(/\</g,"&lt;")
-	if str.indexOf('>') >= 0
-		str = str.replace(/\>/g,"&gt;")
-	# The HTML parser changes each carriage return to a line feed.
-	if str.indexOf('\r') >= 0
-		str = str.replace(/\r/g,"&#13;")
+	if TEXT_SPECIAL.test(str)
+		str = str.replace(TEXT_SPECIAL_ALL,escapeChar)
 	return str
 
 # could create a fake document
@@ -200,8 +196,12 @@ export class Document
 		#location ||= new Location('http://localhost/')
 
 	def createElement name
-		# look for custom elements now?
-		let ctor = getTagType(name)
+		let ctor = ELEMENT_CLASSES[name]
+		unless ctor
+			ctor = getTagType(name)
+			# An unknown name gets HTMLElement. It is not kept, because there
+			# is no limit to the number of unknown names.
+			ELEMENT_CLASSES[name] = ctor if TYPES[name] or MAP[name]
 		let el = new ctor(name)
 		el.nodeName = name
 		return el
@@ -235,6 +235,18 @@ export const document = doc
 
 export def get_document
 	asl && asl..getStore! or doc
+
+# The window of the server DOM. Its document is the document of the current
+# render (see get_document).
+export class Window
+	get document
+		get_document!
+
+	get location
+		self.document.location
+
+# Code that Imba compiles for node reads `window` from here.
+export const window = new Window
 
 # could optimize by using a dictionary in addition to keys
 # where we cache the indexes?
@@ -301,6 +313,7 @@ export class StyleDeclaration
 
 class DataSet
 	static def wrap node
+		node.attributes = {} if node.attributes === NO_ATTRIBUTES
 		new Proxy(node.attributes,new DataSet)
 
 	def set target, key, value
@@ -319,6 +332,32 @@ const contextHandler =
 				val = ctx[name]
 		return val
 
+# Collects the HTML that the #writeHTML methods of the nodes append to `html`.
+export class HTMLWriter
+	html = ''
+	# Yes when the HTML gets the adoption marks (`writeHTML` or `renderStream`
+	# with `adoptable: yes`). A String call makes a writer without them.
+	adoptable = no
+	# The last ` data-ssr` number, and the number of open elements.
+	# The number starts again for each element at depth 0.
+	ids = 0
+	depth = 0
+	# The ` data-ssr` number of each component that has slot content, which
+	# SlotStart writes.
+	slotIds = null
+	# renderStream sets `deferred` to the components that render later. The
+	# writer stops at the first one (`stop`), and `frames` keeps the open
+	# nodes around it, innermost first, to go on from (see writeChildren).
+	deferred = null
+	stop = null
+	frames = null
+
+# The server render slice that runs now (renderStream). During a slice,
+# Component#commit leaves a component unrendered when the slice is past its
+# deadline, and adds the component to `deferred`. `current` is the component
+# that renderStream renders now: it does not wait.
+export const serverSlice = {active: no, deadline: 0, deferred: null, current: null}
+
 export class Node
 
 	def toString
@@ -326,6 +365,11 @@ export class Node
 
 	get outerHTML
 		''
+
+	# Appends the HTML of the node to `out.html` (an HTMLWriter).
+	# `parentName` is the node name of the parent element.
+	def #writeHTML out, parentName
+		out.html += self.outerHTML
 
 	def text$ item
 		self.textContent = item
@@ -477,12 +521,8 @@ export class Text < Node
 	get outerHTML
 		self.textContent
 
-# The last ` data-ssr` number in the current serialization, and the depth of
-# nested `outerHTML` calls (the number starts again at depth 0).
-let adoptIds = 0
-let adoptDepth = 0
-# Yes while `writeHTML` writes HTML with the adoption marks.
-let adoptMarks = no
+	def #writeHTML out, parentName
+		out.html += escapeTextContent(self.textContent,parentName)
 
 export class Comment < Node
 
@@ -508,38 +548,97 @@ class SlotStart < Comment
 		#slot = slot
 
 	get outerHTML
-		let slot = #slot
-		let id = slot.##up..#adoptId
-		return '' unless adoptMarks and id
-		let name = slot.#slotName
-		"<!--[{id}{name == '__' ? '' : '.' + name}-->"
+		''
 
-# Called by fragments for slot content. The start writes HTML only when
-# `writeHTML` writes the adoption marks, so a render can come before that call.
+	def #writeHTML out, parentName
+		let slot = #slot
+		let id = out.slotIds..get(slot.##up)
+		return unless id
+		let name = slot.#slotName
+		out.html += "<!--[{id}{name == '__' ? '' : '.' + name}-->"
+
+# Called by fragments for slot content. The start writes HTML only into a
+# writer with the adoption marks, so a render can come before that write.
 export def createSlotStart slot
 	new SlotStart(slot)
 
 ###
-Gives the HTML of `node` in an object: {html}. The HTML is the text of
-`String(node)`. With `adoptable: yes`, the HTML also has the adoption marks,
-which `adopt` of `imba/adopt` reads in the browser. The `adoptable` option is
-experimental, as `imba/adopt` is.
+Gives the HTML of `node` in an object: {html}. For an element, the HTML is the
+text of `String(node)`. With `adoptable: yes`, the HTML also has the adoption
+marks, which `adopt` of `imba/adopt` reads in the browser. The `adoptable`
+option is experimental, as `imba/adopt` is.
 ###
 export def writeHTML node, o = {}
-	let outside = adoptMarks
-	adoptMarks = !!o.adoptable
-	try
-		return {html: String(node)}
-	finally
-		adoptMarks = outside
+	let out = new HTMLWriter
+	out.adoptable = !!o.adoptable
+	writeNode(node,out,null)
+	return {html: out.html}
 
-# The children of `el` as HTML that the browser can adopt: a Text node that
-# follows another Text node, or that is empty, gets `<!--|-->` first, so the
-# browser parser keeps one node for each.
-def adoptableHTML el
-	let o = ""
+# Renders a component that renderStream deferred, before a writer writes it.
+def renderDeferred comp
+	serverSlice.deferred.delete(comp)
+	let prev = serverSlice.current
+	serverSlice.current = comp
+	try
+		comp.commit!
+	finally
+		serverSlice.current = prev
+	return
+
+# Appends the HTML of `node` to `out.html` with its #writeHTML method. A
+# component that renderStream deferred renders first, or the writer of
+# renderStream stops at it.
+def writeNode node, out, parentName
+	let later = serverSlice.deferred
+	if later and later.has(node)
+		if out.deferred === later
+			# renderStream renders this component, then goes on from here
+			out.stop = node
+			return
+		# another writer (a String call in a render) needs the content now
+		renderDeferred(node)
+	node.#writeHTML(out,parentName)
+
+# Appends the children of `el` from index `from` to `out.html`. With adoption
+# markers, a Text node that follows another Text node, or that is empty, gets
+# `<!--|-->` first, so the browser parser keeps one node for each.
+# When the writer stops in a child (renderStream), this adds the place after
+# that child to `out.frames`.
+def writeChildren el, out, from
+	let name = el.nodeName
+	let nodes = el.childNodes
+	let len = nodes.length
+	let i = from
+	# the browser reads the content of these elements as text: no marks
+	unless out.adoptable and !textOnlyElements[name]
+		# Adjacent text children are escaped as one string:
+		# in a script or a style, each of them can hold a part of an end tag.
+		let text = ""
+		while i < len
+			let item = nodes[i++]
+			if typeof item == 'string'
+				text += item
+			elif item isa Number
+				text += "" + item
+			elif item isa Text
+				text += item.textContent
+			elif item
+				if text
+					out.html += escapeTextContent(text,name)
+					text = ""
+				if item.#writeHTML
+					writeNode(item,out,name)
+					if out.stop
+						out.frames.push({node: el, next: i, depth: out.depth, end: ''})
+						return
+				else
+					out.html += item.outerHTML
+		out.html += escapeTextContent(text,name) if text
+		return
+
 	let textBefore = no
-	for item in el.childNodes
+	while i < len
+		let item = nodes[i++]
 		let str = null
 		if typeof item == 'string'
 			str = item
@@ -549,16 +648,29 @@ def adoptableHTML el
 			str = String(item.textContent ?? '')
 		if str !== null
 			if str === ''
-				o += '<!--|-->'
+				out.html += '<!--|-->'
 				textBefore = no
 				continue
-			o += '<!--|-->' if textBefore
+			out.html += '<!--|-->' if textBefore
 			textBefore = yes
-			o += escapeTextContent(str,el.nodeName)
+			out.html += escapeTextContent(str,name)
 		elif item
 			textBefore = no
-			o += item.outerHTML
-	return o
+			if item.#writeHTML
+				writeNode(item,out,name)
+				if out.stop
+					out.frames.push({node: el, next: i, depth: out.depth, end: ''})
+					return
+			else
+				out.html += item.outerHTML
+	return
+
+# Shared by all elements that have no attributes. setAttribute replaces it.
+const NO_ATTRIBUTES = Object.freeze({})
+
+# The key of the class names of an element as one string. A `#name` field has
+# the key `Symbol.for('#name')`, which a field of a tag can also have.
+const CLASS_TEXT = Symbol('classText')
 
 export class Element < Node
 
@@ -566,15 +678,21 @@ export class Element < Node
 		super()
 		self.nodeName  = name
 		self.childNodes = []
-		self.attributes = {}
+		self.attributes = NO_ATTRIBUTES
 		self
 
 	def emit name, detail, o = {bubbles: true}
 		console.warn 'Element#emit not supported on node'
 		return
 
+	# The class names are one string (CLASS_TEXT) until code reads classList.
+	# Then the DOMTokenList holds them.
 	get classList
-		##classList ||= new DOMTokenList(self)
+		unless ##classList
+			let text = self[CLASS_TEXT]
+			##classList = new DOMTokenList(self, text ? text.split(' ') : [])
+			self[CLASS_TEXT] = null
+		##classList
 
 	get style
 		##style ||= new StyleDeclaration
@@ -634,8 +752,9 @@ export class Element < Node
 		# attribute to null/undefined removes it rather than rendering
 		# the literal string "undefined"
 		if value === undefined or value === null
-			delete self.attributes[key]
+			delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
 		else
+			self.attributes = {} if self.attributes === NO_ATTRIBUTES
 			self.attributes[key] = value
 		self
 
@@ -649,7 +768,7 @@ export class Element < Node
 		self.getAttribute(ns + ':' + key)
 
 	def removeAttribute key
-		delete self.attributes[key]
+		delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
 		true
 
 	# noop
@@ -667,88 +786,100 @@ export class Element < Node
 		#innerHTML = value
 
 	get innerHTML
-		let o = ""
-		if #innerHTML
-			return #innerHTML
-
-		if self.textContent != undefined
-			return escapeTextContent(self.textContent,self.nodeName)
-
-		# the browser reads the content of these elements as text: no marks
-		if adoptMarks and !textOnlyElements[self.nodeName]
-			return adoptableHTML(self)
-
-		# Adjacent text children are escaped as one string:
-		# in a script or a style, each of them can hold a part of an end tag.
-		let text = ""
-		for item,i in self.childNodes
-			if typeof item == 'string'
-				text += item
-			elif item isa Number
-				text += "" + item
-			elif item isa Text
-				text += item.textContent
-			elif item
-				o += escapeTextContent(text,self.nodeName) + item.outerHTML
-				text = ""
-		return o + escapeTextContent(text,self.nodeName)
+		return #innerHTML if #innerHTML
+		# a component that renderStream deferred renders before its children are read
+		renderDeferred(self) if serverSlice.deferred..has(self)
+		let out = new HTMLWriter
+		self.#writeInner(out)
+		out.html
 
 	get outerHTML
+		let out = new HTMLWriter
+		writeNode(self,out,null)
+		out.html
+
+	def #writeHTML out, parentName
+		self.#writeElement(out)
+
+	# Appends the HTML of the children to `out.html`.
+	def #writeInner out
+		if #innerHTML
+			out.html += #innerHTML
+			return
+
+		if self.textContent != undefined
+			out.html += escapeTextContent(self.textContent,self.nodeName)
+			return
+
+		writeChildren(self,out,0)
+
+	# Appends the HTML of the element and its children to `out.html`.
+	def #writeElement out
 		let typ = self.nodeName
 		let nativeType = #htmlNodeName
-		let sel = "{typ}"
-
-		if nativeType
-			sel = "{nativeType} is='{typ}'"
-			typ = nativeType
-
-		let v
 		let idattr = self.id
-		let cls = self.classList.toString!
+		let text = self[CLASS_TEXT]
+		let cls = ##classList ? ##classList.toString! : (text ? text.trim! : '')
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
 			self.dehydrate!
 
-		#adoptId = null
-		if adoptMarks
-			adoptIds = 0 if adoptDepth == 0
+		let adoptable = out.adoptable
+		let adoptId = 0
+		if adoptable
+			out.ids = 0 if out.depth == 0
 			if self.__slots
 				for own name,slot of self.__slots
 					if slot and slot.parentNode
-						#adoptId = ++adoptIds
+						adoptId = ++out.ids
+						(out.slotIds ||= new Map).set(self,adoptId)
 						break
 
-		sel += " id=\"{escapeAttributeValue(idattr)}\"" if idattr
-		sel += " class=\"{escapeAttributeValue(cls)}\"" if cls
-		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and adoptMarks
-		# `imba.adopt` keeps this content when the browser sets a value with the same hash
-		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and adoptMarks
+		if nativeType
+			out.html += "<{nativeType} is='{typ}'"
+			typ = nativeType
+		else
+			out.html += '<' + typ
 
-		for own key,value of self.attributes
-			continue if key == 'id' and idattr
-			continue if key == 'style' and ##style
+		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
+		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
+		if adoptable
+			out.html += ' data-ssr="' + adoptId + '"' if adoptId
+			# `imba.adopt` keeps this content when the browser sets a value with the same hash
+			out.html += ' data-ssr-h="' + hashString(String(#innerHTML)) + '"' if #innerHTML
 
-			sel += " {key}=\"{escapeAttributeValue(value)}\""
+		let attrs = self.attributes
+		let style = ##style
+		if attrs !== NO_ATTRIBUTES
+			for own key,value of attrs
+				continue if key == 'id' and idattr
+				continue if key == 'style' and style
+				out.html += ' ' + key + '="' + escapeAttributeValue(value) + '"'
 
-		if ##style
-			let rules = ##style.toString()
-			let own = self.attributes.style
+		if style
+			let rules = style.toString!
+			let own = attrs.style
 			rules = own + (/;\s*$/.test(own) ? ' ' : '; ') + rules if own and rules
 			rules ||= own
-			sel += " style=\"{escapeAttributeValue(rules)}\"" if rules
+			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules
 
-		if voidElements[typ]
-			return "<{sel}>"
-		else
-			adoptDepth++
-			let html
-			try
-				html = self.innerHTML
-			finally
-				adoptDepth--
-			html = '\n' + html if html[0] == '\n' and leadingNewlineElements[typ]
-			return "<{sel}>{html}</{typ}>"
+		out.html += '>'
+		return if voidElements[typ]
+
+		let start = out.html.length
+		out.depth++
+		self.#writeInner(out)
+		out.depth--
+		# the HTML parser drops a line feed right after the start tag
+		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
+			out.html = out.html.slice(0,start) + '\n' + out.html.slice(start)
+		if out.stop
+			# renderStream writes the end tag when it goes on after the stop
+			out.frames[out.frames.length - 1].end = '</' + typ + '>'
+			return
+		out.html += '</' + typ + '>'
+		return
 
 	get firstChild
 		self.childNodes[0]
@@ -772,11 +903,14 @@ export class Element < Node
 		return null
 
 	get className
-		self.classList.toString()
+		let text = self[CLASS_TEXT]
+		##classList ? ##classList.toString() : (text ? text.trim() : '')
 
 	set className value
-		self.classList.classes = (value or '').split(' ')
-		self.classList.toString()
+		if ##classList
+			##classList.classes = (value or '').split(' ')
+		else
+			self[CLASS_TEXT] = value or ''
 
 	def log ...params
 		console.log(...params)
@@ -854,15 +988,14 @@ export class DocumentFragment < Element
 	def constructor
 		super(null)
 
-	get outerHTML
-		return self.innerHTML
+	def #writeHTML out, parentName
+		self.#writeInner(out)
 
 export class ShadowRoot < DocumentFragment
 
-	get outerHTML
-		return self.innerHTML
-
 export class HTMLElement < Element
+
+export class HTMLAnchorElement < HTMLElement
 
 export class HTMLHtmlElement < HTMLElement
 	prop hmr
@@ -870,11 +1003,15 @@ export class HTMLHtmlElement < HTMLElement
 	get scripts
 		#scripts ||= []
 
-	get outerHTML
+	def #writeHTML out, parentName
+		# The scripts and styles go into the head when all of the page is written.
+		throw new Error('renderStream does not support an <html> element') if out.deferred
 		# watch for assets that are collected etc
 		let prev = HtmlContext
 		HtmlContext = self
-		let html = super.outerHTML
+		let start = out.html.length
+		self.#writeElement(out)
+		let html = out.html.slice(start)
 		# automatically include stylesheets?
 		# add data-hmr yes or inject hmr script if hmr?
 		let sheets = new Set
@@ -920,7 +1057,8 @@ export class HTMLHtmlElement < HTMLElement
 			pos = html.indexOf('<body>') if pos == -1
 			pos = 0 if pos == -1
 			html = html.slice(0,pos) + '\n' + inject.join('\n') + '\n' + html.slice(pos)
-		return "<!DOCTYPE html>" + html
+		out.html = out.html.slice(0,start) + "<!DOCTYPE html>" + html
+		return
 
 export class HTMLSelectElement < HTMLElement
 export class HTMLInputElement < HTMLElement
@@ -930,13 +1068,13 @@ export class HTMLOptionElement < HTMLElement
 
 export class HTMLScriptElement < HTMLElement
 
-	get outerHTML
+	def #writeHTML out, parentName
 		if HtmlContext
 			(HtmlContext.scripts||=[]).push(self)
 			if global.__vite_manifest__ and global.__vite_manifest__[self.src]
 				# The HTMLElement will take care of resolving the entry
 				# to js and css files as defined in the manifest
-				return ''
+				return
 
 		if #asset
 			if #asset.js
@@ -946,11 +1084,11 @@ export class HTMLScriptElement < HTMLElement
 			else
 				console.warn "could not find browser entrypoint for {#asset.path}"
 
-		super
+		super(out,parentName)
 
 export class HTMLLinkElement < HTMLElement
 
-	get outerHTML
+	def #writeHTML out, parentName
 		if #asset
 			let rel = getAttribute('rel')
 			let href
@@ -960,7 +1098,7 @@ export class HTMLLinkElement < HTMLElement
 
 			if href
 				setAttribute('href',href)
-		super
+		super(out,parentName)
 
 export class HTMLStyleElement < HTMLElement
 
@@ -972,7 +1110,7 @@ export class HTMLStyleElement < HTMLElement
 	get src
 		#src
 
-	get outerHTML
+	def #writeHTML out, parentName
 		if HtmlContext and src
 			(HtmlContext.styles||=[]).push(self)
 
@@ -981,11 +1119,11 @@ export class HTMLStyleElement < HTMLElement
 			nodeName = 'link'
 			setAttribute('rel','stylesheet')
 			setAttribute('href',String(src))
-			let out = super
+			super(out,parentName)
 			nodeName = 'style'
-			return out
+			return
 
-		super
+		super(out,parentName)
 
 ### Event ###
 export class Event
@@ -995,6 +1133,50 @@ export class MouseEvent < UIEvent
 export class PointerEvent < MouseEvent
 export class KeyboardEvent < UIEvent
 export class CustomEvent < Event
+
+### Geometry ###
+# As in browsers, the coordinates are numbers, and the `from` methods read null
+# as an empty object.
+export class DOMPoint
+	def constructor x = 0, y = 0, z = 0, w = 1
+		self.x = Number(x)
+		self.y = Number(y)
+		self.z = Number(z)
+		self.w = Number(w)
+
+	static def fromPoint o
+		o ??= {}
+		new self(o.x,o.y,o.z,o.w)
+
+	def toJSON
+		{x: x, y: y, z: z, w: w}
+
+# A width or height below zero puts `left` or `top` on the other side of `x` or `y`.
+export class DOMRect
+	def constructor x = 0, y = 0, width = 0, height = 0
+		self.x = Number(x)
+		self.y = Number(y)
+		self.width = Number(width)
+		self.height = Number(height)
+
+	static def fromRect o
+		o ??= {}
+		new self(o.x,o.y,o.width,o.height)
+
+	get left
+		Math.min(x,x + width)
+
+	get top
+		Math.min(y,y + height)
+
+	get right
+		Math.max(x,x + width)
+
+	get bottom
+		Math.max(y,y + height)
+
+	def toJSON
+		{x: x, y: y, width: width, height: height, top: top, right: right, bottom: bottom, left: left}
 
 const descriptorCache = {}
 
@@ -1024,7 +1206,9 @@ export class SVGElement < Element
 			self[key] = value
 		return
 
-export class SVGSVGElement < SVGElement
+export class SVGGraphicsElement < SVGElement
+
+export class SVGSVGElement < SVGGraphicsElement
 
 	set src value
 		if #src =? value
@@ -1042,6 +1226,7 @@ TYPES['HTML'].klass = HTMLElement
 TYPES['SVG'].klass = SVGElement
 
 MAP['html'].klass = HTMLHtmlElement
+MAP['a'].klass = HTMLAnchorElement
 MAP['select'].klass = HTMLSelectElement
 MAP['input'].klass = HTMLInputElement
 MAP['textarea'].klass = HTMLTextAreaElement
@@ -1051,6 +1236,7 @@ MAP['script'].klass = HTMLScriptElement
 MAP['style'].klass = HTMLStyleElement
 MAP['link'].klass = HTMLLinkElement
 
+TYPES['SVGGraphics'].klass = SVGGraphicsElement
 MAP['svg_svg'].klass = SVGSVGElement
 
 getTagType('')
@@ -1137,6 +1323,8 @@ export def createDynamic value, parent, flags, text
 		return createComponent(value,parent,flags,text)
 
 export def defineTag name, klass, options = {}
+	delete ELEMENT_CLASSES[name]
+	delete ELEMENT_CLASSES["{name}-tag"]
 	TYPES[name] = CUSTOM_TYPES[name] = {
 		idl: yes
 		name: name
@@ -1166,7 +1354,141 @@ export def defineTag name, klass, options = {}
 
 	return klass
 
+###
+Renders the node that `create` returns in slices of `o.budget` ms (default 5),
+and calls `write` with its HTML in document order. A component that would
+render after the end of a slice renders in a later slice. After a slice that
+is past its deadline, this awaits `o.pause` (default: setImmediate), so that
+other work on the event loop can run. When `write` returns a promise (for
+example to wait for a socket), the next slice also waits for it. With
+`adoptable: yes`, the HTML has the adoption marks, as in `writeHTML`. The
+chunks together are the HTML that `writeHTML` gives with the same option, when
+no render uses state that a later render changes. Returns {slices, longest,
+first, total} in ms.
+###
+export def renderStream create, write, o = {}
+	let budget = o.budget ?? 5
+	let pause = o.pause or do new Promise(do(resolve) global.setImmediate(resolve))
+	let deferred = new Set
+	let out = new HTMLWriter
+	out.adoptable = !!o.adoptable
+	out.deferred = deferred
+	out.frames = []
+	let t0 = global.performance.now!
+	let sliceStart = t0
+	let deadline = 0
+	let inSlice = no
+	let slices = 1
+	let longest = 0
+	let first = null
+
+	# A slice can start in a slice of another renderStream, for example in its
+	# `create`. At its end, the slice sets the values of that slice again.
+	let outer = null
+
+	let startSlice = do
+		sliceStart = global.performance.now!
+		deadline = sliceStart + budget
+		outer = {active: serverSlice.active, deadline: serverSlice.deadline, deferred: serverSlice.deferred}
+		serverSlice.active = inSlice = yes
+		serverSlice.deadline = deadline
+		serverSlice.deferred = deferred
+
+	let endSlice = do
+		return unless inSlice
+		inSlice = no
+		Object.assign(serverSlice,outer)
+		longest = Math.max(longest, global.performance.now! - sliceStart)
+
+	# A promise from `write` that the next slice waits for.
+	let waiting = null
+	let send = do
+		return unless out.html
+		first ??= global.performance.now! - t0
+		let res = write(out.html)
+		out.html = ''
+		waiting = res if res and res.then
+
+	startSlice!
+	try
+		let root = create!
+		writeNode(root,out,null)
+		while out.stop
+			let comp = out.stop
+			out.stop = null
+			send!
+			let late = global.performance.now! > deadline
+			if waiting or late
+				endSlice!
+				if waiting
+					await waiting
+					waiting = null
+				# A promise from write can be fulfilled already, and then
+				# no other work runs before the next slice.
+				await pause! if late
+				slices++
+				startSlice!
+			renderDeferred(comp) if deferred.has(comp)
+			# the open nodes around the component, innermost first
+			let frames = out.frames
+			out.frames = []
+			let at = frames[0]
+			out.depth = at ? at.depth : 0
+			comp.#writeHTML(out,at ? at.node.nodeName : null)
+			let k = 0
+			while k < frames.length and !out.stop
+				let frame = frames[k++]
+				out.depth = frame.depth
+				writeChildren(frame.node,out,frame.next)
+				if out.stop
+					# the writer stopped in this node: its end tag waits too
+					out.frames[out.frames.length - 1].end = frame.end
+				else
+					out.html += frame.end
+			out.frames = out.frames.concat(frames.slice(k)) if out.stop
+		send!
+		if waiting
+			endSlice!
+			await waiting
+	finally
+		endSlice!
+	return {slices: slices, longest: longest, first: first, total: global.performance.now! - t0}
+
 global.#dom = {
 	Location: Location
 	Document: Document
 }
+
+# Code for the browser reads the DOM classes as globals, for example in
+# `extend class HTMLElement` or `x isa DOMRect`. On node these globals are the
+# classes of this DOM. A global that exists stays as it is: Node has its own
+# `Event` and `CustomEvent`.
+const DOM_GLOBALS = {
+	Node: Node
+	Text: Text
+	Comment: Comment
+	Element: Element
+	DocumentFragment: DocumentFragment
+	ShadowRoot: ShadowRoot
+	Event: Event
+	UIEvent: UIEvent
+	FocusEvent: FocusEvent
+	MouseEvent: MouseEvent
+	PointerEvent: PointerEvent
+	KeyboardEvent: KeyboardEvent
+	CustomEvent: CustomEvent
+	DOMPoint: DOMPoint
+	DOMRect: DOMRect
+}
+
+# The class of each element interface in the schema, for example HTMLAnchorElement.
+for own key,typ of TYPES
+	DOM_GLOBALS[typ.name] = getTagType(key)
+
+for own name,value of DOM_GLOBALS
+	global[name] ??= value
+
+# The node code of the Imba runtime reads `window` from the imba object
+# at `globalThis[Symbol.for('#imba')]`. In the browser it is the global `imba`.
+global.imba.window ??= window
+global.#imba ??= global.imba

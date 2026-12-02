@@ -1,0 +1,5 @@
+On the server, `imba.renderStream(create, write, options)` renders HTML in time slices, so that one large page does not stop other work on the event loop for a long time. It calls `create` to make the tree and calls `write` with the HTML in document order. When a slice is longer than `budget` ms (default 5), each component that did not render yet renders in a later slice. After a slice that is longer than `budget`, it awaits the function `pause` (the default waits for `setImmediate`). When `write` returns a promise, the next slice also waits for it. With `adoptable: yes`, the HTML has the adoption marks, as `writeHTML(node, adoptable: yes)` gives them. The chunks together are the HTML that `writeHTML` gives with the same option, with the adoption marks in the same order. It returns `{slices, longest, first, total}` in ms. It does not support an `<html>` element, because that element adds its scripts and styles to the head after all of the page is written.
+
+```imba
+let stats = await imba.renderStream((do <app-page>), (do(chunk) res.write(chunk)), budget: 5)
+```

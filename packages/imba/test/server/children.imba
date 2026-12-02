@@ -1,6 +1,7 @@
 # Checks how the server DOM (src/imba/dom/core.imba) places children.
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
+import {HTMLWriter,Node as ServerNode} from '../../src/imba/dom/core'
 
 let failed = 0
 
@@ -86,5 +87,19 @@ tag frag-method
 
 check "a fragment from a method renders in place" do
 	assert.equal String(<frag-method>), '<frag-method class="_ssr_"><b>p1</b><i>p2</i><!--slot--><u>after</u></frag-method>'
+
+# A node that writes the name of its parent element
+class ParentNameNode < ServerNode
+	def #writeHTML out, parentName
+		out.html += "[{parentName}]"
+
+check "an element writes each child into one HTMLWriter, with its own name" do
+	let el = <section> <b> "x"
+	el.appendChild(new ParentNameNode)
+	assert.equal String(el), '<section><b>x</b>[section]</section>'
+	let out = new HTMLWriter
+	out.html = 'before:'
+	el.#writeHTML(out,null)
+	assert.equal out.html, 'before:<section><b>x</b>[section]</section>'
 
 process.exit(1) if failed
