@@ -335,10 +335,16 @@ const contextHandler =
 # Collects the HTML that the #writeHTML methods of the nodes append to `html`.
 export class HTMLWriter
 	html = ''
+	# Yes when the HTML gets the adoption marks (`writeHTML` or `renderStream`
+	# with `adoptable: yes`). A String call makes a writer without them.
+	adoptable = no
 	# The last ` data-ssr` number, and the number of open elements.
 	# The number starts again for each element at depth 0.
 	ids = 0
 	depth = 0
+	# The ` data-ssr` number of each component that has slot content, which
+	# SlotStart writes.
+	slotIds = null
 	# renderStream sets `deferred` to the components that render later. The
 	# writer stops at the first one (`stop`), and `frames` keeps the open
 	# nodes around it, innermost first, to go on from (see writeChildren).
@@ -518,10 +524,6 @@ export class Text < Node
 	def #writeHTML out, parentName
 		out.html += escapeTextContent(self.textContent,parentName)
 
-# Yes while `writeHTML` or a slice of `renderStream` writes HTML with the
-# adoption marks.
-let adoptMarks = no
-
 export class Comment < Node
 
 	def constructor value
@@ -546,30 +548,31 @@ class SlotStart < Comment
 		#slot = slot
 
 	get outerHTML
-		let slot = #slot
-		let id = slot.##up..#adoptId
-		return '' unless adoptMarks and id
-		let name = slot.#slotName
-		"<!--[{id}{name == '__' ? '' : '.' + name}-->"
+		''
 
-# Called by fragments for slot content. The start writes HTML only when
-# `writeHTML` writes the adoption marks, so a render can come before that call.
+	def #writeHTML out, parentName
+		let slot = #slot
+		let id = out.slotIds..get(slot.##up)
+		return unless id
+		let name = slot.#slotName
+		out.html += "<!--[{id}{name == '__' ? '' : '.' + name}-->"
+
+# Called by fragments for slot content. The start writes HTML only into a
+# writer with the adoption marks, so a render can come before that write.
 export def createSlotStart slot
 	new SlotStart(slot)
 
 ###
-Gives the HTML of `node` in an object: {html}. The HTML is the text of
-`String(node)`. With `adoptable: yes`, the HTML also has the adoption marks,
-which `adopt` of `imba/adopt` reads in the browser. The `adoptable` option is
-experimental, as `imba/adopt` is.
+Gives the HTML of `node` in an object: {html}. For an element, the HTML is the
+text of `String(node)`. With `adoptable: yes`, the HTML also has the adoption
+marks, which `adopt` of `imba/adopt` reads in the browser. The `adoptable`
+option is experimental, as `imba/adopt` is.
 ###
 export def writeHTML node, o = {}
-	let outside = adoptMarks
-	adoptMarks = !!o.adoptable
-	try
-		return {html: String(node)}
-	finally
-		adoptMarks = outside
+	let out = new HTMLWriter
+	out.adoptable = !!o.adoptable
+	writeNode(node,out,null)
+	return {html: out.html}
 
 # Renders a component that renderStream deferred, before a writer writes it.
 def renderDeferred comp
@@ -605,7 +608,7 @@ def writeChildren el, out, from
 	let len = nodes.length
 	let i = from
 	# the browser reads the content of these elements as text: no marks
-	unless adoptMarks and !textOnlyElements[name]
+	unless out.adoptable and !textOnlyElements[name]
 		# Adjacent text children are escaped as one string:
 		# in a script or a style, each of them can hold a part of an end tag.
 		let text = ""
@@ -820,14 +823,15 @@ export class Element < Node
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
 			self.dehydrate!
 
-		let adoptable = adoptMarks
-		#adoptId = null
+		let adoptable = out.adoptable
+		let adoptId = 0
 		if adoptable
 			out.ids = 0 if out.depth == 0
 			if self.__slots
 				for own name,slot of self.__slots
 					if slot and slot.parentNode
-						#adoptId = ++out.ids
+						adoptId = ++out.ids
+						(out.slotIds ||= new Map).set(self,adoptId)
 						break
 
 		if nativeType
@@ -839,7 +843,7 @@ export class Element < Node
 		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
 		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
 		if adoptable
-			out.html += ' data-ssr="' + #adoptId + '"' if #adoptId
+			out.html += ' data-ssr="' + adoptId + '"' if adoptId
 			# `imba.adopt` keeps this content when the browser sets a value with the same hash
 			out.html += ' data-ssr-h="' + hashString(String(#innerHTML)) + '"' if #innerHTML
 
@@ -1358,12 +1362,9 @@ render changes. Returns {slices, longest, first, total} in ms.
 export def renderStream create, write, o = {}
 	let budget = o.budget ?? 5
 	let pause = o.pause or do new Promise(do(resolve) global.setImmediate(resolve))
-	# Other renders can run between two slices. Each slice sets the adoption
-	# marks of this render, and at its end sets the value from before again.
-	let adoptable = !!o.adoptable
-	let outside = no
 	let deferred = new Set
 	let out = new HTMLWriter
+	out.adoptable = !!o.adoptable
 	out.deferred = deferred
 	out.frames = []
 	let t0 = global.performance.now!
@@ -1377,8 +1378,6 @@ export def renderStream create, write, o = {}
 	let startSlice = do
 		sliceStart = global.performance.now!
 		deadline = sliceStart + budget
-		outside = adoptMarks
-		adoptMarks = adoptable
 		serverSlice.active = inSlice = yes
 		serverSlice.deadline = deadline
 		serverSlice.deferred = deferred
@@ -1387,7 +1386,6 @@ export def renderStream create, write, o = {}
 		return unless inSlice
 		serverSlice.active = inSlice = no
 		serverSlice.deferred = null
-		adoptMarks = outside
 		longest = Math.max(longest, global.performance.now! - sliceStart)
 
 	# A promise from `write` that the next slice waits for.

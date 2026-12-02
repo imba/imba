@@ -1,7 +1,7 @@
 # Checks the server render in slices (renderStream in src/imba/dom/core.imba).
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
-import {renderStream,writeHTML} from '../../src/imba/dom/core'
+import {renderStream,writeHTML,document} from '../../src/imba/dom/core'
 
 let failed = 0
 
@@ -46,6 +46,21 @@ tag stream-inner-copy
 	def render
 		let inner = <stream-inner>
 		<self> <div.copy innerHTML=inner.innerHTML>
+
+# Sets innerHTML to the HTML of a paragraph with two texts.
+tag stream-text-copy
+	def render
+		let value = 'b'
+		let text = <p>
+			"a"
+			value
+		<self> <div.copy innerHTML=String(text)>
+
+# A component before the slot: the render in slices stops in the element.
+tag stream-box
+	<self>
+		<p> <stream-inner>
+		<slot>
 
 # A tag that writes its server HTML in its own #writeHTML method.
 tag stream-writer
@@ -92,6 +107,41 @@ def main
 		assert.equal between.indexOf('data-ssr'), -1, between
 		let after = String(<stream-page>)
 		assert.equal after.indexOf('data-ssr'), -1, after
+
+	await check "a String call in a render or in write of an adoptable render in slices gives no adoption marks" do
+		let once = writeHTML(<stream-text-copy>, adoptable: yes).html
+		assert.ok once.indexOf('<p>ab</p>') > 0, once
+		let chunks = []
+		let inWrite = null
+		let write = do(chunk)
+			inWrite ??= String(<stream-text-copy>)
+			chunks.push(chunk)
+		await stream((do <stream-text-copy>), write, yes)
+		assert.equal chunks.join(''), once
+		assert.equal inWrite, String(<stream-text-copy>)
+
+	await check "a String call of the tree between two slices keeps the slot starts of the render in slices" do
+		let sample = <stream-box> <b> "slot"
+		let once = writeHTML(sample, adoptable: yes).html
+		assert.ok once.indexOf('<!--[1--><b>slot</b>') > 0, once
+		let root = null
+		let chunks = []
+		let read = no
+		let pause = do
+			if chunks.length and !read
+				read = yes
+				String(root)
+			Promise.resolve!
+		let create = do root = <stream-box> <b> "slot"
+		await renderStream(create, (do(chunk) chunks.push(chunk)), budget: 0, pause: pause, adoptable: yes)
+		assert.ok read
+		assert.equal chunks.join(''), once
+
+	await check "renderStream and writeHTML give the same HTML for a Text node" do
+		let text = document.createTextNode('A & B')
+		let chunks = await stream(do text)
+		assert.equal chunks.join(''), 'A &amp; B'
+		assert.equal writeHTML(text).html, 'A &amp; B'
 
 	await check "a render in slices waits for the promise that write returns" do
 		let once = String(<stream-page>)
