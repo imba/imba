@@ -72,8 +72,9 @@ export const CUSTOM_TYPES = {}
 
 # The element class of each tag name of the schema and of each defined tag,
 # after createElement resolved the name. defineTag removes the entries of the
-# names that it defines.
-const ELEMENT_CLASSES = {}
+# names that it defines. It has no prototype, so that a name such as
+# `constructor` finds no member of Object.
+const ELEMENT_CLASSES = Object.create(null)
 
 export def getTagType typ, klass
 

@@ -30,6 +30,12 @@ check "createElement gives the class of a tag that is defined after the first us
 	defineTag('late-card',LateCard)
 	assert.ok createElement('late-card',null,null,null) isa LateCard
 
+class ConstructorTag < ServerHTMLElement
+
+check "createElement gives the class of a defined tag with the name of a member of Object" do
+	defineTag('constructor',ConstructorTag)
+	assert.ok createElement('constructor',null,null,null) isa ConstructorTag
+
 # The garbage collector of node, which the test calls before it reads the heap size.
 setFlagsFromString('--expose-gc')
 const gc = runInNewContext('gc')
