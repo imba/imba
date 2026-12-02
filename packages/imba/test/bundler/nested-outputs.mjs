@@ -46,7 +46,7 @@ for (const [name, body] of Object.entries(files)) {
 	fs.writeFileSync(path.join(dir, name), body)
 }
 
-const env = { ...process.env, IMBA_CACHEDIR: path.join(dir, 'cache') }
+const env = { ...process.env, IMBA_CACHEDIR: path.join(dir, 'cache'), IMBA_ALIASDIR: path.join(dir, 'aliases') }
 
 const build = spawnSync(process.execPath, [imba, 'build', 'server.imba', '-o', 'out'], { cwd: dir, env, encoding: 'utf8', timeout: 120000 })
 assert.strictEqual(build.status, 0, 'build failed: ' + build.stdout + build.stderr)

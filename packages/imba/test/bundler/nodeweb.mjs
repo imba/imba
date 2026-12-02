@@ -63,9 +63,11 @@ for (const [name, text] of Object.entries(files)) {
 	fs.writeFileSync(file, text)
 }
 
-// A process that does not stop in time fails the check.
+// A process that does not stop in time fails the check. The builds keep
+// their files in the project folder.
+const env = { ...process.env, IMBA_ALIASDIR: path.join(tmp, 'aliases') }
 function imbaCommand(args) {
-	return spawnSync(process.execPath, [imba, ...args], { cwd: tmp, encoding: 'utf8', timeout: 120000 })
+	return spawnSync(process.execPath, [imba, ...args], { cwd: tmp, env, encoding: 'utf8', timeout: 120000 })
 }
 
 // Returns the value of the last line of stdout that is a JSON object.
