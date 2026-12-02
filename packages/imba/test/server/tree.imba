@@ -49,16 +49,16 @@ check "siblings, first and last children and the parent element come from the ch
 	let [b,text,i] = el.childNodes
 	assert.equal b.nextSibling, text
 	assert.equal text.previousSibling, b
-	assert.equal b.previousSibling, null
-	assert.equal i.nextSibling, null
+	assert.strictEqual b.previousSibling, null
+	assert.strictEqual i.nextSibling, null
 	assert.equal b.nextElementSibling, i
 	assert.equal i.previousElementSibling, b
 	assert.equal text.nextElementSibling, i
 	assert.equal el.firstChild, b
 	assert.equal el.lastChild, i
-	assert.equal text.firstChild, null
+	assert.strictEqual text.firstChild, null
 	assert.equal b.parentElement, el
-	assert.equal el.parentElement, null
+	assert.strictEqual el.parentElement, null
 	assert.ok el.hasChildNodes!
 	assert.ok !text.hasChildNodes!
 
@@ -88,7 +88,7 @@ check "append, prepend, before, after, replaceWith, remove and replaceChildren c
 	i.after('d','e')
 	assert.equal String(el), '<p>ab<b>x</b><i>c</i>de</p>'
 	i.replaceWith(<u> "u")
-	assert.equal i.parentNode, null
+	assert.strictEqual i.parentNode, null
 	el.firstChild.remove!
 	assert.equal String(el), '<p>b<b>x</b><u>u</u>de</p>'
 	el.replaceChildren('z')
@@ -188,7 +188,7 @@ check "innerHTML replaces the children, and nodes added later follow its HTML" d
 	let el = <div> <b> "old"
 	let old = el.firstChild
 	el.innerHTML = '<i>new</i>'
-	assert.equal old.parentNode, null
+	assert.strictEqual old.parentNode, null
 	el.appendChild(<u> "after")
 	assert.equal String(el), '<div><i>new</i><u>after</u></div>'
 	assert.equal el.innerHTML, '<i>new</i><u>after</u>'
