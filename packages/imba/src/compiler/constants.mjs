@@ -120,8 +120,11 @@ var DOM_ATTRIBUTES = {};
 
 // Returns how the template attribute `name` of the native HTML element `tagName`
 // reaches the DOM, from the generated DOM interfaces in src/imba/dom/schema.mjs.
-// - {prop}: the IDL property `prop` holds a state that no attribute shows (`checked`).
-// - {attr, type, details}: the content attribute `attr`, with `type` and `details` as in schema.mjs.
+// - {prop}: the IDL property `prop` holds a state that no attribute shows: `checked`,
+//   or `async` of a script, which a new script has with no `async` attribute.
+// - {attr, type, details, idl}: the content attribute `attr`, with `type` and `details` as in
+//   schema.mjs, and `idl`, the IDL property that reflects the attribute. A content attribute
+//   with no IDL property, such as `property` of `meta`, has no `idl`.
 // - null: the element does not know the name.
 // An IDL property with the exact name comes first. Then `name` is an attribute
 // name, which HTML compares in lowercase: `colspan` and `colSpan` give `colspan`.
@@ -141,7 +144,8 @@ function findDomAttribute(iname, name) {
 		if (!hasOwn(members, name)) continue;
 		let entry = members[name];
 		let [type, attr, ...details] = Array.isArray(entry) ? entry : [entry, lower];
-		if (type != 'v' && type != 'text') return { attr, type, details };
+		if (type == 'b' && details[0]) return { prop: name };
+		if (type != 'v' && type != 'text') return { attr, type, details, idl: name };
 		// `nonce` has no holder property: its content attribute carries it into the HTML.
 		if (type == 'v' && !details[0] && content && hasOwn(content, lower)) break;
 		return { prop: name };
@@ -151,7 +155,8 @@ function findDomAttribute(iname, name) {
 		for (let prop of Object.keys(members)) {
 			let entry = members[prop];
 			let [type, attr, ...details] = Array.isArray(entry) ? entry : [entry, prop.toLowerCase()];
-			if (attr == lower && type != 'v' && type != 'text') return { attr, type, details };
+			if (attr != lower || type == 'v' || type == 'text') continue;
+			return type == 'b' && details[0] ? { prop } : { attr, type, details, idl: prop };
 		}
 		if (content && hasOwn(content, lower)) return { attr: lower, type: content[lower], details: [] };
 	}

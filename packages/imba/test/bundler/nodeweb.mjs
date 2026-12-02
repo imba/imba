@@ -28,12 +28,17 @@ const files = {
 	'node_modules/pkg-bundled/index.js': "exports.value = 'bundled-code'\n",
 	'node_modules/pkg-external/package.json': pkg('pkg-external'),
 	'node_modules/pkg-external/index.js': "exports.value = 'external-code'\n",
+	// The bundle loads this package at run time, with a name that the build cannot see.
+	'node_modules/pkg-plugin/package.json': pkg('pkg-plugin'),
+	'node_modules/pkg-plugin/index.js': "exports.value = 'plugin-code'\n",
+	'loader.cjs': "module.exports = (name) => require(name).value\n",
 	'main.imba': [
 		"import {value as webOrNode} from './web-or-node'",
 		"import {value as nodeOrDefault} from './node-or-default'",
 		"import {value as nodewebOrWeb} from './nodeweb-or-web'",
 		"import {value as bundled} from 'pkg-bundled'",
 		"import {value as external} from 'pkg-external?external'",
+		"import load from './loader.cjs'",
 		"",
 		"tag app-page",
 		"\t<self> <p> window.location.pathname",
@@ -46,7 +51,7 @@ const files = {
 		"\tfiles: [webOrNode, nodeOrDefault, nodewebOrWeb]",
 		"\thtml: render!",
 		"\tenv: [process.env.APP_NAME, process.env.APP_PUBLIC_KEY, process.env.APP_SECRET_KEY, process.env.HOME, process.env.NODE_ENV]",
-		"\tpackages: [bundled, external]",
+		"\tpackages: [bundled, external, load('pkg-plugin')]",
 		"})",
 		"",
 	].join('\n'),
@@ -58,9 +63,11 @@ for (const [name, text] of Object.entries(files)) {
 	fs.writeFileSync(file, text)
 }
 
-// A process that does not stop in time fails the check.
+// A process that does not stop in time fails the check. The builds keep
+// their files in the project folder.
+const env = { ...process.env, IMBA_ALIASDIR: path.join(tmp, 'aliases') }
 function imbaCommand(args) {
-	return spawnSync(process.execPath, [imba, ...args], { cwd: tmp, encoding: 'utf8', timeout: 120000 })
+	return spawnSync(process.execPath, [imba, ...args], { cwd: tmp, env, encoding: 'utf8', timeout: 120000 })
 }
 
 // Returns the value of the last line of stdout that is a JSON object.
@@ -107,7 +114,7 @@ test('env values follow the rule of a browser build', () => {
 })
 
 test('the dependencies are bundled, and an import with ?external stays external', () => {
-	assert.deepStrictEqual(out.packages, ['bundled-code', 'external-code'])
+	assert.deepStrictEqual(out.packages, ['bundled-code', 'external-code', 'plugin-code'])
 	assert.ok(code.includes('bundled-code'), 'pkg-bundled is not in the bundle')
 	assert.ok(!code.includes('external-code'), 'pkg-external is in the bundle')
 	assert.match(code, /from\s*["']pkg-external["']/)
@@ -118,6 +125,19 @@ test('the dependencies are bundled, and an import with ?external stays external'
 test('imba run --platform nodeweb runs the entry in development mode, and stops', () => {
 	const ran = result(imbaCommand(['run', '--platform', 'nodeweb', 'main.imba']))
 	assert.deepStrictEqual(ran, { ...out, env: ['app-name', 'public-value', null, null, 'development'] })
+})
+
+test('--esm keeps the platform nodeweb', () => {
+	const esm = imbaCommand(['build', '--platform', 'nodeweb', '--esm', 'main.imba', '-o', 'out-esm'])
+	assert.strictEqual(esm.status, 0, 'build failed: ' + esm.stdout + esm.stderr)
+	const ran = result(spawnSync(process.execPath, [path.join(tmp, 'out-esm', 'main.mjs')], { cwd: tmp, encoding: 'utf8' }))
+	assert.deepStrictEqual(ran.flags, [true, true, false, false])
+})
+
+test('imba run stops with an error for an unknown platform', () => {
+	const res = imbaCommand(['run', '--platform', 'nodweb', 'main.imba'])
+	assert.notStrictEqual(res.status, 0, 'the run did not fail: ' + res.stdout)
+	assert.match(res.stdout + res.stderr, /unknown platform 'nodweb'/)
 })
 
 fs.rmSync(tmp, { recursive: true, force: true })

@@ -64,9 +64,15 @@ test 'a name of the attribute table sets its content attribute' do
 	let cell = <td colspan=2>
 	eq cell.getAttribute('colspan'), '2'
 	let input = <input readonly=yes>
-	ok input.hasAttribute('readonly')
+	assert input.hasAttribute('readonly')
 	let meta = <meta property='og:title'>
 	eq meta.getAttribute('property'), 'og:title'
+
+test 'async=no stops the async state that a new script has with no attribute' do
+	let el = <script async=no>
+	eq el.async, no
+	let on = <script async>
+	eq on.getAttribute('async'), ''
 
 test 'a keyword attribute keeps a string' do
 	let el = <div translate='no'>
@@ -75,23 +81,31 @@ test 'a keyword attribute keeps a string' do
 test 'null removes an attribute of the table' do
 	let none = null
 	let el = <a href=none title=none>
-	ok !el.hasAttribute('href')
-	ok !el.hasAttribute('title')
+	eq el.hasAttribute('href'), no
+	eq el.hasAttribute('title'), no
 
 test 'class= adds class names as flags do' do
 	let name = 'c'
 	let el = <div.a class="b">
 	eq el.className, 'a b'
 	let el2 = <div.a class=name>
-	ok el2.classList.contains('a')
-	ok el2.classList.contains('c')
+	assert el2.classList.contains('a')
+	assert el2.classList.contains('c')
+
+test 'class= splits a literal at ASCII whitespace only' do
+	# the space in the literal is U+00A0, which is not ASCII whitespace
+	let el = <div class='one two'>
+	eq el.classList.length, 1
+	eq el.className, 'one' + String.fromCharCode(160) + 'two'
 
 extend tag element
 	set badge value
 		setAttribute('data-badge',value)
 
-test 'a name outside the attribute table is a property, so an extension setter runs' do
-	let el = <div badge='new'>
+test 'a name outside the attribute table sets a property and writes no attribute' do
+	let el = <div badge='new' tally=2>
+	eq el.tally, 2
+	eq el.hasAttribute('tally'), no
 	eq el.getAttribute('data-badge'), 'new'
 
 test 'a setter of a tag extension runs for a name of the attribute table' do
@@ -103,6 +117,19 @@ test 'a setter of a tag extension runs for a name of the attribute table' do
 	let el = <td abbr='a' colSpan=2>
 	eq el.getAttribute('data-abbr'), 'a'
 	eq el.getAttribute('data-span'), '2'
+
+test 'tabindex, spellCheck and contentEditable call the extension setter of their usual name' do
+	extend tag textarea
+		set tabIndex value
+			setAttribute('data-tab',value)
+		set spellcheck value
+			setAttribute('data-spell',value)
+		set contenteditable value
+			setAttribute('data-edit',value)
+	let el = <textarea tabindex=3 spellCheck=no contentEditable='true'>
+	eq el.getAttribute('data-tab'), '3'
+	eq el.getAttribute('data-spell'), 'false'
+	eq el.getAttribute('data-edit'), 'true'
 
 test 'xlink:href on an svg element is in the XLink namespace' do
 	let svg = <svg> <use xlink:href='#a'>

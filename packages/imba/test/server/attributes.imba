@@ -63,12 +63,18 @@ check "class= adds class names as flags do" do
 	assert.equal String(<div.a class="b">), '<div class="a b"></div>'
 	assert.equal String(<div.a class=name>), '<div class="a c"></div>'
 
+check "class= splits a literal at ASCII whitespace only" do
+	# the space in the literal is U+00A0, which is not ASCII whitespace
+	assert.equal String(<div class='one two'>), '<div class="one' + String.fromCharCode(160) + 'two"></div>'
+
 extend tag element
 	set badge value
 		setAttribute('data-badge',value)
 
-check "a name outside the attribute table is a property, so an extension setter runs" do
-	assert.equal String(<div badge='new'>), '<div data-badge="new"></div>'
+check "a name outside the attribute table sets a property and writes no attribute" do
+	let el = <div badge='new' tally=2>
+	assert.equal el.tally, 2
+	assert.equal String(el), '<div data-badge="new"></div>'
 
 check "a setter of a tag extension runs for a name of the attribute table" do
 	extend tag td
@@ -79,6 +85,17 @@ check "a setter of a tag extension runs for a name of the attribute table" do
 		set colSpan value
 			setAttribute('data-span',value)
 	assert.equal String(<td itemprop='x' abbr='a' colSpan=2>), '<td data-item="x" data-abbr="a" data-span="2"></td>'
+
+check "tabindex, spellCheck and contentEditable call the extension setter of their usual name" do
+	extend tag textarea
+		set tabIndex value
+			setAttribute('data-tab',value)
+		set spellcheck value
+			setAttribute('data-spell',value)
+		set contenteditable value
+			setAttribute('data-edit',value)
+	let html = String(<textarea tabindex=3 spellCheck=no contentEditable='true'>)
+	assert.equal html, '<textarea data-tab="3" data-spell="false" data-edit="true"></textarea>'
 
 check "an attribute with a prefix writes its qualified name" do
 	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'
@@ -118,6 +135,16 @@ check "classList holds the class names that className set" do
 	el.classList.remove('a')
 	assert.equal el.className, 'b c'
 	assert.equal String(el), '<div class="b c"></div>'
+
+tag cls-field
+	def build
+		#cls = new Set(['field'])
+	<self.box> "ok"
+
+check "a tag can have a field named #cls" do
+	let el = <cls-field>
+	assert.equal String(el), '<cls-field class="_ssr_ box">ok</cls-field>'
+	assert.ok el.#cls isa Set, String(el.#cls)
 
 check "elements without attributes share one empty object until an attribute is set" do
 	let a = <div>

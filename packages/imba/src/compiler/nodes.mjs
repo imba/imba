@@ -15339,6 +15339,31 @@ class TagAttr extends TagPart {
     }
 
     if (STACK.tsc()) {
+      // `class=` and a name of the attribute table on a native element set an
+      // attribute, as in the other targets. An IDL property with the exact
+      // name stays a property, so that its value has the type of the property.
+      let attrval = this._autovalue ? "''" : val;
+      if (
+        this.isClassAttr() &&
+        (this._tag._kind == "element" || this._tag._kind == "component")
+      ) {
+        return "" + tref + ".setAttribute('class',String(" + attrval + "))";
+      }
+      if (
+        !this._ns &&
+        !this._asset &&
+        !this._chain.length &&
+        this._tag._kind == "element" &&
+        !this._tag.isSVG()
+      ) {
+        let dom = domAttribute(this._tag._tagName, this._key);
+        if (dom && dom.attr && dom.idl != this._key) {
+          return (
+            "" + tref + ".setAttribute('" + dom.attr + "',String(" + attrval + "))"
+          );
+        }
+      }
+
       // how do we remove attribute then?
       let path = this.nameIdentifier().c();
       if (
@@ -15366,6 +15391,18 @@ class TagAttr extends TagPart {
     }
 
     let key = this._key;
+
+    // A setter of a tag extension for these names has the name on the right,
+    // also for a name of the attribute table.
+    if (key == "tabindex") {
+      key = "tabIndex";
+    } else if (key == "spellCheck") {
+      // the idl property is lowercase - el.spellCheck would be an expando
+      key = "spellcheck";
+    } else if (key == "contentEditable") {
+      // route through set$ / setAttribute like the lowercase form
+      key = "contenteditable";
+    }
 
     if (
       key == "value" &&
@@ -15414,16 +15451,6 @@ class TagAttr extends TagPart {
           return "" + tref + ".attr$(" + name + "," + val + ext + ")";
         }
       }
-    }
-
-    if (key == "tabindex") {
-      key = "tabIndex";
-    } else if (key == "spellCheck") {
-      // the idl property is lowercase - el.spellCheck would be an expando
-      key = "spellcheck";
-    } else if (key == "contentEditable") {
-      // route through set$ / setAttribute like the lowercase form
-      key = "contenteditable";
     }
 
     if (this._ns == "css") {
@@ -17249,8 +17276,9 @@ class Tag extends TagLike {
         }
         let raw = value instanceof Str && !value.isTemplate() ? value.raw() : null;
         if (raw != null && !/['"`\\{}\r\n]/.test(raw)) {
-          // a class name stays in the order of the source, with the flags
-          for (let name of raw.split(/\s+/)) {
+          // a class name stays in the order of the source, with the flags.
+          // HTML splits the names at ASCII whitespace only.
+          for (let name of raw.split(/[\t\n\f\r ]+/)) {
             if (name) parts.push(name);
           }
           continue;
