@@ -69,6 +69,13 @@ def main
 		assert.deepEqual new DOMPoint!.toJSON!, {x: 0, y: 0, z: 0, w: 1}
 		assert.deepEqual DOMPoint.fromPoint(x: 1).toJSON!, {x: 1, y: 0, z: 0, w: 1}
 
+	await check "DOMRect and DOMPoint convert the coordinates to numbers, and read null as an empty object" do
+		let rect = new DOMRect('10','20','4','6')
+		assert.deepEqual [rect.x,rect.left,rect.top,rect.right,rect.bottom], [10,10,20,14,26]
+		assert.deepEqual DOMRect.fromRect(null).toJSON!, new DOMRect!.toJSON!
+		assert.deepEqual new DOMPoint('2','3').toJSON!, {x: 2, y: 3, z: 0, w: 1}
+		assert.deepEqual DOMPoint.fromPoint(null).toJSON!, {x: 0, y: 0, z: 0, w: 1}
+
 	process.exit(1) if failed
 
 main!

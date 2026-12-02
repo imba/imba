@@ -1,6 +1,8 @@
 # Checks how the server DOM (src/imba/dom/core.imba) creates components.
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
+import {setFlagsFromString} from 'node:v8'
+import {runInNewContext} from 'node:vm'
 import {createElement,defineTag,HTMLElement as ServerHTMLElement} from '../../src/imba/dom/core'
 
 let failed = 0
@@ -27,6 +29,29 @@ check "createElement gives the class of a tag that is defined after the first us
 	assert.ok !(createElement('late-card',null,null,null) isa LateCard)
 	defineTag('late-card',LateCard)
 	assert.ok createElement('late-card',null,null,null) isa LateCard
+
+class ConstructorTag < ServerHTMLElement
+
+check "createElement gives the class of a defined tag with the name of a member of Object" do
+	defineTag('constructor',ConstructorTag)
+	assert.ok createElement('constructor',null,null,null) isa ConstructorTag
+
+# The garbage collector of node, which the test calls before it reads the heap size.
+setFlagsFromString('--expose-gc')
+const gc = runInNewContext('gc')
+
+def heapUsed
+	gc!
+	process.memoryUsage!.heapUsed
+
+check "createElement keeps nothing for a tag name that is not known" do
+	for i in [0 ... 1000]
+		createElement("first-name-{i}",null,null,null)
+	let before = heapUsed!
+	for i in [0 ... 100000]
+		createElement("unknown-name-{i}",null,null,null)
+	let kept = heapUsed! - before
+	assert.ok kept < 2000000, "{kept} bytes kept"
 
 tag hooks-page
 	def render
