@@ -528,6 +528,16 @@ def keepInput set
 			return
 		set.call(this,value)
 
+# The node after the comment `<!--/{hash}-->` in `el`, or null. The server
+# writes this comment after the content of `innerHTML` when nodes follow it.
+def nodeAfterHTML el, hash
+	let data = '/' + hash
+	let n = el.lastChild
+	while n
+		return n.nextSibling if n.nodeType == 8 and n.data == data
+		n = n.previousSibling
+	return null
+
 # Content that a claimed element gets from `innerHTML`. The server nodes stay
 # when the server wrote the hash of the same value in `data-ssr-h`.
 def keepHTML set
@@ -539,7 +549,10 @@ def keepHTML set
 			let hash = this.getAttribute('data-ssr-h')
 			if hash !== null
 				this.removeAttribute('data-ssr-h')
-				return if hash == hashString(str)
+				if hash == hashString(str)
+					# the claim takes the nodes after the content
+					this.##claimAt = nodeAfterHTML(this,hash)
+					return
 			elif str == '' and !this.firstChild
 				return
 			claimNote('html',this,"innerHTML={JSON.stringify(str.slice(0,24))}",this.firstChild)

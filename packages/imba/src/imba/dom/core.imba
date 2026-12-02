@@ -130,6 +130,62 @@ class AttributeTokenList
 	def toString
 		self.value
 
+# Gives the class names of the element `el` as one text.
+def classText el
+	let text = el[CLASS_TEXT]
+	el.##classList ? el.##classList.toString() : (text ? text.trim() : '')
+
+def setClassText el, text
+	if el.##classList
+		el.##classList.classes = text.split(' ')
+	else
+		el[CLASS_TEXT] = text
+
+# Gives the text of the style attribute of the element `el`: the text that
+# setAttribute stored, then the declarations that code set on `style`.
+def styleText el
+	let own = el.attributes.style
+	let rules = el.##style ? el.##style.toString() : ''
+	if own and rules
+		return own + (/;\s*$/.test(own) ? ' ' : '; ') + rules
+	rules or own or ''
+
+# These functions get a valid attribute name in the case that the element
+# stores. The attribute names of the IDL properties are such names.
+
+# Stores the attribute `name` of the element `el`. The class names hold the
+# `class` attribute. The text of the `style` attribute replaces the
+# declarations of `style`, as in the browser.
+def storeAttribute el, name, value
+	if name == 'class'
+		setClassText(el,value)
+		return
+	el.##style.#clear! if name == 'style' and el.##style
+	# With no prototype, a name such as `__proto__` is an own key as any other.
+	el.attributes = Object.create(null) if el.attributes === NO_ATTRIBUTES
+	el.attributes[name] = value
+	return
+
+# Removes the attribute `name` of the element `el`.
+def deleteAttribute el, name
+	if name == 'class'
+		setClassText(el,'')
+		return
+	el.##style.#clear! if name == 'style' and el.##style
+	delete el.attributes[name] unless el.attributes === NO_ATTRIBUTES
+	return
+
+# Gives the value of the attribute `name` of the element `el`, or null. The
+# server writes no empty `class` attribute, so an empty class gives null.
+def readAttribute el, name
+	if name == 'class'
+		return classText(el) or null
+	let attrs = el.attributes
+	if name == 'style'
+		let text = styleText(el)
+		return (text or HAS_OWN.call(attrs,'style')) ? text : null
+	HAS_OWN.call(attrs,name) ? attrs[name] : null
+
 # Returns the property descriptor of the IDL property `name`.
 # `members` holds the types of the IDL properties of the interface, as in schema.mjs.
 def idlDescriptor name, members
@@ -141,50 +197,50 @@ def idlDescriptor name, members
 	let getter
 	let setter = do(value)
 		if nullable and value == null
-			this.removeAttribute(attr)
+			deleteAttribute(this,attr)
 		else
-			this.setAttribute(attr,String(value))
+			storeAttribute(this,attr,String(value))
 
 	if kind == 's' or kind == 'u'
 		# The server has no base URL: a URL property returns the attribute value.
-		getter = do this.getAttribute(attr) ?? empty
+		getter = do readAttribute(this,attr) ?? empty
 	elif kind == 'e'
 		getter = do
-			let value = this.getAttribute(attr)
+			let value = readAttribute(this,attr)
 			value == null ? (details[0] ?? empty) : String(value).toLowerCase!
 	elif kind == 't'
 		getter = do new AttributeTokenList(this,attr)
 	elif kind == 'b'
-		getter = do this.hasAttribute(attr)
-		setter = do(value) value ? this.setAttribute(attr,'') : this.removeAttribute(attr)
+		getter = do readAttribute(this,attr) != null
+		setter = do(value) value ? storeAttribute(this,attr,'') : deleteAttribute(this,attr)
 	elif kind == 'h'
 		getter = do
-			let value = this.getAttribute(attr)
+			let value = readAttribute(this,attr)
 			return no if value == null
 			String(value).toLowerCase! == 'until-found' ? 'until-found' : yes
 		setter = do(value)
 			if typeof value == 'string' and value.toLowerCase! == 'until-found'
-				this.setAttribute(attr,'until-found')
+				storeAttribute(this,attr,'until-found')
 			elif value
-				this.setAttribute(attr,'')
+				storeAttribute(this,attr,'')
 			else
-				this.removeAttribute(attr)
+				deleteAttribute(this,attr)
 	elif kind == 'k'
 		let [whenTrue,whenFalse,absent] = details
 		getter = do
-			let value = String(this.getAttribute(attr) ?? '').toLowerCase!
+			let value = String(readAttribute(this,attr) ?? '').toLowerCase!
 			value == whenTrue ? yes : (value == whenFalse ? no : absent)
-		setter = do(value) this.setAttribute(attr,value ? whenTrue : whenFalse)
+		setter = do(value) storeAttribute(this,attr,value ? whenTrue : whenFalse)
 	elif kind == 'l'
 		getter = do
-			let value = parseInt(this.getAttribute(attr),10)
+			let value = parseInt(readAttribute(this,attr),10)
 			Number.isNaN(value) ? (details[0] ?? 0) : value
-		setter = do(value) this.setAttribute(attr,String(value | 0))
+		setter = do(value) storeAttribute(this,attr,String(value | 0))
 	elif kind == 'd'
 		getter = do
-			let value = parseFloat(this.getAttribute(attr))
+			let value = parseFloat(readAttribute(this,attr))
 			Number.isFinite(value) ? value : (details[0] ?? 0)
-		setter = do(value) this.setAttribute(attr,String(Number(value)))
+		setter = do(value) storeAttribute(this,attr,String(Number(value)))
 	elif kind == 'text'
 		getter = do this.textContent ?? ''
 		setter = do(value) this.textContent = String(value)
@@ -206,7 +262,7 @@ def idlDescriptor name, members
 			(this[STATE] ||= {})[name] = value
 			if holder
 				if value === '' and holderAttr
-					this.removeAttribute(holderAttr)
+					deleteAttribute(this,holderAttr)
 				else
 					this[holder] = value
 	# An IDL property is enumerable, as in the browser (WebIDL).
@@ -310,6 +366,12 @@ export class Document
 	def constructor
 		self
 
+	get nodeType
+		9
+
+	get nodeName
+		'#document'
+
 	get flags
 		# should be the html root
 		#flags ||= new Flags({classList: new DOMTokenList(self)})
@@ -333,14 +395,14 @@ export class Document
 			# is no limit to the number of unknown names.
 			ELEMENT_CLASSES[name] = ctor if TYPES[name] or ELEMENTS[name]
 		let el = new ctor(name)
-		el.nodeName = name
+		el.#elementName = name
 		return el
 
 	def createElementNS ns, name
 		if ns == "http://www.w3.org/2000/svg"
 			let typ = getTagType('svg_'+name)
 			let el = new typ
-			el.nodeName = name
+			el.#elementName = name
 			return el
 		return self.createElement(name)
 
@@ -434,6 +496,12 @@ export class StyleDeclaration
 	def setProperty name, value
 		self[name] = value
 
+	# Removes all declarations.
+	def #clear
+		for own key of self
+			delete self[key]
+		return
+
 	def toString
 		let items = []
 		for own k,v of self
@@ -441,17 +509,103 @@ export class StyleDeclaration
 				items.push("{cssPropertyName(k)}: {v}")
 		return items.join(';')
 
-class DataSet
-	static def wrap node
-		node.attributes = {} if node.attributes === NO_ATTRIBUTES
-		new Proxy(node.attributes,new DataSet)
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
+const HAS_OWN = Object.prototype.hasOwnProperty
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
 
-	def set target, key, value
-		target["data-" + key] = value
-		return true
+def invalidAttributeName name
+	new DOMException("'{name}' is not a valid attribute name.",'InvalidCharacterError')
+
+# Gives `name` in ASCII uppercase.
+def asciiUppercase name
+	name.replace(/[a-z]+/g) do(m) m.toUpperCase!
+
+# The node name of each local name of an HTML element: `div` gives `DIV`.
+const HTML_NODE_NAMES = Object.create(null)
+
+# Gives `name` in ASCII lowercase.
+def asciiLowercase name
+	let i = name.length
+	while i > 0
+		let code = name.charCodeAt(--i)
+		if code <= 90 and code >= 65
+			return name.replace(/[A-Z]+/g) do(m) m.toLowerCase!
+	return name
+
+# Gives the attribute name that setAttribute stores, in ASCII lowercase if `lower`
+# is yes. As in the browser, a name that is empty or has a space, NULL, `/`, `=`
+# or `>` throws an InvalidCharacterError. Such a name would break the HTML.
+def checkedAttributeName name, lower
+	name = String(name)
+	let i = name.length
+	let upper = no
+	throw invalidAttributeName(name) if i == 0
+	while i > 0
+		let code = name.charCodeAt(--i)
+		continue if code > 90
+		if code >= 65
+			upper = yes
+		elif code == 32 or code == 47 or code == 61 or code == 62 or code == 0 or code == 9 or code == 10 or code == 12 or code == 13
+			throw invalidAttributeName(name)
+	lower and upper ? asciiLowercase(name) : name
+
+# Gives the attribute name of the dataset key `key`: `fooBar` gives `data-foo-bar`.
+def dataAttributeName key
+	'data-' + key.replace(/[A-Z]/g) do(m) '-' + m.toLowerCase!
+
+# Gives the dataset key of the attribute `name`: `data-foo-bar` gives `fooBar`.
+# Gives null if `name` is not the name of a data attribute.
+def datasetKey name
+	return null unless name.startsWith('data-') and !(/[A-Z]/).test(name)
+	name.slice(5).replace(/-([a-z])/g) do(m,letter) letter.toUpperCase!
+
+# The proxy handler of `dataset` (DOMStringMap in the browser). Each key is a
+# data attribute of the element: `dataset.fooBar` is the attribute `data-foo-bar`.
+class DataSet
+	def constructor el
+		self.el = el
+
+	# Gives the value of the data attribute of `key`, or null.
+	def #value key
+		return null unless typeof key == 'string'
+		let name = dataAttributeName(key)
+		datasetKey(name) === key ? el.getAttribute(name) : null
 
 	def get target, key
-		target["data-" + key]
+		self.#value(key) ?? target[key]
+
+	def set target, key, value
+		return Reflect.set(target,key,value) unless typeof key == 'string'
+		if (/-[a-z]/).test(key)
+			throw new DOMException("'{key}' is not a valid name for a data attribute.",'SyntaxError')
+		el.setAttribute(dataAttributeName(key),value)
+		return yes
+
+	def has target, key
+		self.#value(key) != null or Reflect.has(target,key)
+
+	# Removes the data attribute only when `key` is the key of a data attribute,
+	# as in the browser: `delete dataset['foo-bar']` keeps `data-foo-bar`.
+	def deleteProperty target, key
+		return Reflect.deleteProperty(target,key) if self.#value(key) == null
+		el.removeAttribute(dataAttributeName(key))
+		return yes
+
+	# Gives the keys of the data attributes, then the own keys of `target`,
+	# for example a symbol that code set on `dataset`.
+	def ownKeys target
+		let keys = []
+		for own name of el.attributes
+			let key = datasetKey(name)
+			keys.push(key) unless key == null
+		for key in Reflect.ownKeys(target)
+			keys.push(key) unless keys.indexOf(key) >= 0
+		return keys
+
+	def getOwnPropertyDescriptor target, key
+		let value = self.#value(key)
+		return Reflect.getOwnPropertyDescriptor(target,key) if value == null
+		{value: value, writable: yes, enumerable: yes, configurable: yes}
 
 const contextHandler =
 	def get target, name
@@ -488,6 +642,74 @@ export class HTMLWriter
 # that renderStream renders now: it does not wait.
 export const serverSlice = {active: no, deadline: 0, deferred: null, current: null}
 
+# The node type constants of the DOM standard.
+const NODE_TYPES = {
+	ELEMENT_NODE: 1
+	ATTRIBUTE_NODE: 2
+	TEXT_NODE: 3
+	CDATA_SECTION_NODE: 4
+	ENTITY_REFERENCE_NODE: 5
+	ENTITY_NODE: 6
+	PROCESSING_INSTRUCTION_NODE: 7
+	COMMENT_NODE: 8
+	DOCUMENT_NODE: 9
+	DOCUMENT_TYPE_NODE: 10
+	DOCUMENT_FRAGMENT_NODE: 11
+	NOTATION_NODE: 12
+}
+
+# The child nodes of a text or comment node.
+const NO_NODES = Object.freeze([])
+
+# Gives the node that append, prepend, before, after, replaceWith and
+# replaceChildren insert, as in the DOM standard: a string becomes a text
+# node, and two or more nodes go into a fragment. No nodes give null.
+# It converts all strings before it moves a node, so a failed conversion
+# leaves the tree as it was.
+def nodeFrom items
+	return null unless items.length
+	let nodes = items.map do(item) item isa Node ? item : new Text(String(item))
+	return nodes[0] if nodes.length == 1
+	let frag = new DocumentFragment
+	for node in nodes
+		frag.appendChild(node)
+	return frag
+
+# Gives the first sibling after `node` that is not in `nodes`.
+def viableNextSibling node, nodes
+	let next = node.nextSibling
+	while next and nodes.indexOf(next) >= 0
+		next = next.nextSibling
+	return next
+
+# Throws a HierarchyRequestError when `node` is `parent` or an ancestor of
+# `parent`, as the DOM does: the insert would make a cycle in the tree.
+# A node with no `childNodes`, such as a custom server node, has no descendants.
+def checkHierarchy parent, node
+	if node === parent or (node.childNodes..length and node.contains(parent))
+		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
+	return
+
+# Removes the children of the fragment `frag` and returns them in order.
+def takeChildren frag
+	let nodes = frag.childNodes.slice(0)
+	frag.childNodes.length = 0
+	for node in nodes
+		node.parentNode = null
+	return nodes
+
+# Gives the text of the descendants of `el`, as `textContent` in the browser.
+def descendantText el
+	let text = ''
+	for node in el.childNodes
+		if node isa Text
+			text += String(node.textContent ?? '')
+		elif node isa Element
+			text += descendantText(node)
+		elif node != null and typeof node != 'object'
+			text += String(node)
+	return text
+
 export class Node
 
 	def toString
@@ -497,7 +719,7 @@ export class Node
 		''
 
 	# Appends the HTML of the node to `out.html` (an HTMLWriter).
-	# `parentName` is the node name of the parent element.
+	# `parentName` is the local name of the parent element.
 	def #writeHTML out, parentName
 		out.html += self.outerHTML
 
@@ -507,6 +729,93 @@ export class Node
 
 	get ownerDocument
 		##document ||= get_document!
+
+	get parentElement
+		let up = self.parentNode
+		up isa Element and !(up isa DocumentFragment) ? up : null
+
+	get firstChild
+		self.childNodes[0] ?? null
+
+	get lastChild
+		let nodes = self.childNodes
+		nodes[nodes.length - 1] ?? null
+
+	get previousSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		i > 0 ? nodes[i - 1] : null
+
+	get nextSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		i >= 0 and i + 1 < nodes.length ? nodes[i + 1] : null
+
+	get previousElementSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		while i > 0
+			let node = nodes[--i]
+			return node if node isa Element
+		return null
+
+	get nextElementSibling
+		let nodes = self.parentNode..childNodes
+		let i = nodes ? nodes.indexOf(self) : -1
+		return null if i < 0
+		while ++i < nodes.length
+			return nodes[i] if nodes[i] isa Element
+		return null
+
+	def hasChildNodes
+		self.childNodes.length > 0
+
+	# Returns yes if `other` is this node or a descendant of this node.
+	def contains other
+		let node = other
+		while node
+			return yes if node === self
+			node = node.parentNode
+		return no
+
+	def getRootNode
+		let node = self
+		while node.parentNode
+			node = node.parentNode
+		return node
+
+	def remove
+		self.parentNode..removeChild(self)
+		return
+
+	def before ...nodes
+		let parent = self.parentNode
+		return unless parent
+		let prev = self.previousSibling
+		while prev and nodes.indexOf(prev) >= 0
+			prev = prev.previousSibling
+		let node = nodeFrom(nodes)
+		parent.insertBefore(node,prev ? prev.nextSibling : parent.firstChild) if node
+		return
+
+	def after ...nodes
+		let parent = self.parentNode
+		return unless parent
+		let next = viableNextSibling(self,nodes)
+		let node = nodeFrom(nodes)
+		parent.insertBefore(node,next) if node
+		return
+
+	def replaceWith ...nodes
+		let parent = self.parentNode
+		return unless parent
+		let next = viableNextSibling(self,nodes)
+		let node = nodeFrom(nodes)
+		if self.parentNode === parent
+			node ? parent.replaceChild(node,self) : parent.removeChild(self)
+		elif node
+			parent.insertBefore(node,next)
+		return
 
 	get #parent
 		##parent or this.parentNode or ##up
@@ -648,6 +957,30 @@ export class Text < Node
 		self.textContent = str ?? ''
 		self
 
+	get nodeType
+		3
+
+	get nodeName
+		'#text'
+
+	get childNodes
+		NO_NODES
+
+	get data
+		String(self.textContent)
+
+	set data value
+		self.textContent = value == null ? '' : String(value)
+
+	get nodeValue
+		self.data
+
+	set nodeValue value
+		self.data = value
+
+	get length
+		self.data.length
+
 	get outerHTML
 		self.textContent
 
@@ -659,6 +992,33 @@ export class Comment < Node
 	def constructor value
 		super()
 		self.value = value
+
+	get nodeType
+		8
+
+	get nodeName
+		'#comment'
+
+	get childNodes
+		NO_NODES
+
+	get data
+		String(self.value ?? '')
+
+	set data value
+		self.value = value == null ? '' : String(value)
+
+	get nodeValue
+		self.data
+
+	set nodeValue value
+		self.data = value
+
+	get textContent
+		self.data
+
+	set textContent value
+		self.data = value
 
 	get outerHTML
 		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
@@ -733,9 +1093,9 @@ def writeNode node, out, parentName
 # markers, a Text node that follows another Text node, or that is empty, gets
 # `<!--|-->` first, so the browser parser keeps one node for each.
 # When the writer stops in a child (renderStream), this adds the place after
-# that child to `out.frames`.
-def writeChildren el, out, from
-	let name = el.nodeName
+# that child to `out.frames`. `name` is the local name of `el`. In a script or
+# a style, `text` comes before the children and is escaped with their text.
+def writeChildren el, out, from, name = el.localName, text = ''
 	let nodes = el.childNodes
 	let len = nodes.length
 	let i = from
@@ -743,7 +1103,6 @@ def writeChildren el, out, from
 	unless out.adoptable and !textOnlyElements[name]
 		# Adjacent text children are escaped as one string:
 		# in a script or a style, each of them can hold a part of an end tag.
-		let text = ""
 		while i < len
 			let item = nodes[i++]
 			if typeof item == 'string'
@@ -804,9 +1163,11 @@ const CLASS_TEXT = Symbol('classText')
 
 export class Element < Node
 
+	# `name` is the name of the tag: `div`, `circle`, or the name of a
+	# component, such as `app-link` for `<a is='app-link'>`.
 	def constructor name
 		super()
-		self.nodeName  = name
+		#elementName = name
 		self.childNodes = []
 		self.attributes = NO_ATTRIBUTES
 		self
@@ -814,6 +1175,25 @@ export class Element < Node
 	def emit name, detail, o = {bubbles: true}
 		console.warn 'Element#emit not supported on node'
 		return
+
+	get nodeType
+		1
+
+	get namespaceURI
+		HTML_NAMESPACE
+
+	# The name of the element in the HTML: `div`, or `a` for a component
+	# that extends `a`.
+	get localName
+		#htmlNodeName or #elementName
+
+	# An HTML element gives its local name in ASCII uppercase, as in the browser.
+	get nodeName
+		let name = #htmlNodeName or #elementName
+		name ? (HTML_NODE_NAMES[name] ||= asciiUppercase(name)) : name
+
+	get tagName
+		self.nodeName
 
 	# The class names are one string (CLASS_TEXT) until code reads classList.
 	# Then the DOMTokenList holds them.
@@ -832,7 +1212,7 @@ export class Element < Node
 		setAttribute('style',value == null ? '' : String(value))
 
 	get dataset
-		##dataset ||= DataSet.wrap(self)
+		##dataset ||= new Proxy({},new DataSet(self))
 
 	get richValue
 		value
@@ -846,8 +1226,13 @@ export class Element < Node
 	get asset
 		#asset
 
-	# Like the DOM, inserting a node that already has a parent moves it.
+	# As in the DOM, a node that has a parent moves, and a fragment inserts its children.
 	def appendChild child
+		checkHierarchy(self,child)
+		if child isa DocumentFragment
+			for node in takeChildren(child)
+				self.appendChild(node)
+			return child
 		child.parentNode.removeChild(child) if child.parentNode
 		self.childNodes.push(child)
 		child.parentNode = self
@@ -861,7 +1246,14 @@ export class Element < Node
 		return child
 
 	def replaceChild newChild, oldChild
+		checkHierarchy(self,newChild)
+		unless oldChild and oldChild.parentNode === self
+			throw new DOMException('The node to be replaced is not a child of this node.','NotFoundError')
 		return oldChild if newChild == oldChild
+		if newChild isa DocumentFragment
+			for node in takeChildren(newChild)
+				self.insertBefore(node,oldChild)
+			return self.removeChild(oldChild)
 		newChild.parentNode.removeChild(newChild) if newChild.parentNode
 		let idx = childNodes.indexOf(oldChild)
 		if idx >= 0
@@ -871,7 +1263,13 @@ export class Element < Node
 		return oldChild
 
 	def insertBefore node, before
+		checkHierarchy(self,node)
+		before = before.nextSibling if before === node
 		return appendChild(node) unless before
+		if node isa DocumentFragment
+			for item in takeChildren(node)
+				self.insertBefore(item,before)
+			return node
 		node.parentNode.removeChild(node) if node.parentNode
 		let idx = self.childNodes.indexOf(before)
 		if idx >= 0
@@ -882,34 +1280,36 @@ export class Element < Node
 		return node
 
 	# Stores the value as a string, as the browser does: `null` gives the text "null".
-	def setAttribute key, value
-		self.attributes = {} if self.attributes === NO_ATTRIBUTES
-		self.attributes[key] = String(value)
-		self
+	# An HTML element stores the name in ASCII lowercase.
+	def setAttribute name, value
+		storeAttribute(self,checkedAttributeName(name,yes),String(value))
+		return
 
 	# The HTML has the qualified name `name`, such as `xlink:href`. The browser gets
 	# the namespace `ns` from the prefix when it parses the HTML.
 	def setAttributeNS ns, name, value
-		self.setAttribute(name,value)
+		storeAttribute(self,checkedAttributeName(name,no),String(value))
+		return
 
 	# Sets the attribute `prefix:name`, such as `xlink:href`. `null` and `undefined` remove it.
 	def setns$ prefix, name, value
 		self.setAttr$(prefix + ':' + name,value)
 
-	def getAttribute key
-		self.attributes ? self.attributes[key] : undefined
+	# Gives the value of the attribute `name`, or null.
+	def getAttribute name
+		readAttribute(self,asciiLowercase(String(name)))
 
-	def hasAttribute key
-		self.attributes[key] !== undefined
+	def hasAttribute name
+		readAttribute(self,asciiLowercase(String(name))) != null
 
-	# Returns the attribute `name` in the namespace `ns`.
+	# Gives the value of the attribute `name` in the namespace `ns`, or null.
 	def getAttributeNS ns, name
 		let prefix = ATTRIBUTE_PREFIXES[ns]
-		self.getAttribute(prefix ? prefix + ':' + name : name)
+		readAttribute(self,prefix ? prefix + ':' + name : String(name))
 
-	def removeAttribute key
-		delete self.attributes[key] unless self.attributes === NO_ATTRIBUTES
-		true
+	def removeAttribute name
+		deleteAttribute(self,asciiLowercase(String(name)))
+		return
 
 	# noop
 	def addEventListener
@@ -922,16 +1322,64 @@ export class Element < Node
 	def resolve
 		self
 
+	# The server keeps the HTML as text, so the tree members do not see its nodes.
 	set innerHTML value
+		#clearChildren!
 		#innerHTML = value
 
 	get innerHTML
-		return #innerHTML if #innerHTML
 		# a component that renderStream deferred renders before its children are read
 		renderDeferred(self) if serverSlice.deferred..has(self)
 		let out = new HTMLWriter
 		self.#writeInner(out)
 		out.html
+
+	# Removes the children and the HTML that innerHTML set.
+	def #clearChildren
+		let nodes = self.childNodes
+		for node in nodes
+			node.parentNode = null if node and typeof node == 'object'
+		nodes.length = 0
+		#innerHTML = null if #innerHTML
+
+	# The text of the descendants. The text of the HTML that innerHTML set is not in it.
+	get textContent
+		descendantText(self)
+
+	# Replaces the children with one text node, as in the browser.
+	set textContent value
+		let text = value == null ? '' : String(value)
+		#clearChildren!
+		self.appendChild(new Text(text)) if text
+
+	get children
+		let items = []
+		for node in self.childNodes
+			items.push(node) if node isa Element
+		return items
+
+	get childElementCount
+		let count = 0
+		for node in self.childNodes
+			count++ if node isa Element
+		return count
+
+	def append ...nodes
+		let node = nodeFrom(nodes)
+		self.appendChild(node) if node
+		return
+
+	def prepend ...nodes
+		let node = nodeFrom(nodes)
+		self.insertBefore(node,self.firstChild) if node
+		return
+
+	def replaceChildren ...nodes
+		let node = nodeFrom(nodes)
+		checkHierarchy(self,node) if node
+		#clearChildren!
+		self.appendChild(node) if node
+		return
 
 	get outerHTML
 		let out = new HTMLWriter
@@ -941,25 +1389,27 @@ export class Element < Node
 	def #writeHTML out, parentName
 		self.#writeElement(out)
 
-	# Appends the HTML of the children to `out.html`.
-	def #writeInner out
-		if #innerHTML
-			out.html += #innerHTML
-			return
-
-		if self.textContent != undefined
-			out.html += escapeTextContent(self.textContent,self.nodeName)
-			return
-
-		writeChildren(self,out,0)
+	# Appends the HTML of the children to `out.html`. The HTML that innerHTML
+	# set comes first, then the nodes that were added after it. `name` is the
+	# local name of the element. `hash` is the hash of the HTML in the adoption
+	# marks (`data-ssr-h`), or null.
+	def #writeInner out, name = self.localName, hash = null
+		let html = #innerHTML
+		# In a script or a style, the HTML and the text after it are escaped as
+		# one string, as two adjacent texts are: together they can end the element.
+		if html and (name == 'script' or name == 'style') and self.childNodes.length
+			return writeChildren(self,out,0,name,String(html))
+		out.html += html if html
+		# `imba.adopt` takes the nodes after this comment for the nodes after the HTML
+		out.html += '<!--/' + hash + '-->' if hash and self.childNodes.length and !textOnlyElements[name]
+		writeChildren(self,out,0,name)
 
 	# Appends the HTML of the element and its children to `out.html`.
 	def #writeElement out
-		let typ = self.nodeName
+		let typ = #elementName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
-		let text = self[CLASS_TEXT]
-		let cls = ##classList ? ##classList.toString! : (text ? text.trim! : '')
+		let cls = classText(self)
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
@@ -984,10 +1434,13 @@ export class Element < Node
 
 		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
 		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
+		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + adoptId + '"' if adoptId
-			# `imba.adopt` keeps this content when the browser sets a value with the same hash
-			out.html += ' data-ssr-h="' + hashString(String(#innerHTML)) + '"' if #innerHTML
+			if #innerHTML
+				# `imba.adopt` keeps this content when the browser sets a value with the same hash
+				hash = hashString(String(#innerHTML))
+				out.html += ' data-ssr-h="' + hash + '"'
 
 		let attrs = self.attributes
 		let style = ##style
@@ -998,18 +1451,15 @@ export class Element < Node
 				out.html += ' ' + key + '="' + escapeAttributeValue(value) + '"'
 
 		if style
-			let rules = style.toString!
-			let own = attrs.style
-			rules = own + (/;\s*$/.test(own) ? ' ' : '; ') + rules if own and rules
-			rules ||= own
-			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules
+			let rules = styleText(self)
+			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules or HAS_OWN.call(attrs,'style')
 
 		out.html += '>'
 		return if voidElements[typ]
 
 		let start = out.html.length
 		out.depth++
-		self.#writeInner(out)
+		self.#writeInner(out,typ,hash)
 		out.depth--
 		# the HTML parser drops a line feed right after the start tag
 		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
@@ -1020,12 +1470,6 @@ export class Element < Node
 			return
 		out.html += '</' + typ + '>'
 		return
-
-	get firstChild
-		self.childNodes[0]
-
-	get lastChild
-		self.childNodes[self.childNodes.length - 1]
 
 	get firstElementChild
 		let l = self.childNodes.length
@@ -1043,15 +1487,11 @@ export class Element < Node
 		return null
 
 	get className
-		let text = self[CLASS_TEXT]
-		##classList ? ##classList.toString() : (text ? text.trim() : '')
+		classText(self)
 
 	# The value becomes a string, as in the browser: `null` gives the class name "null".
 	set className value
-		if ##classList
-			##classList.classes = String(value).split(' ')
-		else
-			self[CLASS_TEXT] = String(value)
+		setClassText(self,String(value))
 
 	def log ...params
 		console.log(...params)
@@ -1174,7 +1614,23 @@ const ATTRIBUTE_PREFIXES = {
 
 export class DocumentFragment < Element
 	def constructor
-		super(null)
+		super()
+
+	get nodeType
+		11
+
+	get nodeName
+		'#document-fragment'
+
+	# A fragment has no tag name, local name or namespace, as in the browser.
+	get tagName
+		undefined
+
+	get localName
+		undefined
+
+	get namespaceURI
+		undefined
 
 	def #writeHTML out, parentName
 		self.#writeInner(out)
@@ -1182,6 +1638,19 @@ export class DocumentFragment < Element
 export class ShadowRoot < DocumentFragment
 
 export class HTMLElement < Element
+
+	# An element that is not rendered gives the text of its descendants, as
+	# in the browser. The server has no layout, so this is always the case.
+	get innerText
+		self.textContent
+
+	# Sets the text, with a `br` element for each line break, as in the browser.
+	set innerText value
+		let parts = (value == null ? '' : String(value)).split(/\r\n|\r|\n/)
+		#clearChildren!
+		for part,i in parts
+			self.appendChild(doc.createElement('br')) if i > 0
+			self.appendChild(new Text(part)) if part
 
 export class HTMLAnchorElement < HTMLElement
 
@@ -1325,11 +1794,11 @@ export class HTMLStyleElement < HTMLElement
 
 		if src
 			# rewrite to a link? Too much magic?
-			nodeName = 'link'
+			#elementName = 'link'
 			setAttribute('rel','stylesheet')
 			setAttribute('href',String(src))
 			super(out,parentName)
-			nodeName = 'style'
+			#elementName = 'style'
 			return
 
 		super(out,parentName)
@@ -1405,8 +1874,33 @@ def getDescriptor item,key,cache
 
 export class SVGElement < Element
 
+	get namespaceURI
+		SVG_NAMESPACE
+
+	# An SVG element keeps the case of its name, such as `foreignObject`.
+	get nodeName
+		self.localName
+
+	get tagName
+		self.localName
+
+	# An SVG element keeps the case of attribute names, such as `viewBox`.
+	def setAttribute name, value
+		storeAttribute(self,checkedAttributeName(name,no),String(value))
+		return
+
+	def getAttribute name
+		readAttribute(self,String(name))
+
+	def hasAttribute name
+		readAttribute(self,String(name)) != null
+
+	def removeAttribute name
+		deleteAttribute(self,String(name))
+		return
+
 	def set$ key,value
-		let cache = descriptorCache[nodeName] ||= {}
+		let cache = descriptorCache[#elementName] ||= {}
 		let desc = getDescriptor(this,key,cache)
 
 		if !desc or !desc.set
@@ -1504,7 +1998,7 @@ export def createComponent name, parent, flags, text, ctx
 
 		if name.prototype isa HTMLElement
 			el = new name()
-			el.nodeName = name.nodeName
+			el.#elementName = name.nodeName
 
 		elif name and name.nodeName
 			name = name.nodeName
@@ -1643,7 +2137,7 @@ export def renderStream create, write, o = {}
 			out.frames = []
 			let at = frames[0]
 			out.depth = at ? at.depth : 0
-			comp.#writeHTML(out,at ? at.node.nodeName : null)
+			comp.#writeHTML(out,at ? at.node.localName : null)
 			let k = 0
 			while k < frames.length and !out.stop
 				let frame = frames[k++]
@@ -1689,6 +2183,10 @@ const DOM_GLOBALS = {
 	DOMPoint: DOMPoint
 	DOMRect: DOMRect
 }
+
+for own name,value of NODE_TYPES
+	Object.defineProperty(Node,name,value: value, enumerable: yes)
+	Object.defineProperty(Node.prototype,name,value: value, enumerable: yes)
 
 # The class of each element interface in the schema, for example HTMLAnchorElement.
 for own name of INTERFACES

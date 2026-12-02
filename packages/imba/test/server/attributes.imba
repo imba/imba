@@ -204,7 +204,7 @@ check "elements without attributes share one empty object until an attribute is 
 	a.setAttribute('title','x')
 	b.removeAttribute('title')
 	assert.notEqual a.attributes, b.attributes
-	assert.equal b.getAttribute('title'), undefined
+	assert.strictEqual b.getAttribute('title'), null
 	b.dataset.id = '7'
 	assert.equal String(a), '<div title="x"></div>'
 	assert.equal String(b), '<span data-id="7"></span>'
@@ -219,5 +219,13 @@ check "content from innerHTML gets its hash when the page can be adopted" do
 	assert.equal String(<div.md innerHTML=html>), '<div class="md"><b>bold</b> text</div>'
 	assert.equal imba.writeHTML(<div.md innerHTML=html>, adoptable: yes).html, "<div class=\"md\" data-ssr-h=\"{hashString(html)}\"><b>bold</b> text</div>"
 	assert.equal imba.writeHTML(<div.md innerHTML=''>, adoptable: yes).html, '<div class="md"></div>'
+
+check "nodes after content from innerHTML follow a comment with its hash when the page can be adopted" do
+	let html = '<b>bold</b> text'
+	let hash = hashString(html)
+	let el = <div.md innerHTML=html>
+		<i> "x"
+	assert.equal String(el), '<div class="md"><b>bold</b> text<i>x</i></div>'
+	assert.equal imba.writeHTML(el, adoptable: yes).html, "<div class=\"md\" data-ssr-h=\"{hash}\"><b>bold</b> text<!--/{hash}--><i>x</i></div>"
 
 process.exit(1) if failed
