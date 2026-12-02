@@ -106,6 +106,20 @@ check "an empty or missing input value writes no value attribute" do
 	assert.equal String(node), '<input>'
 	assert.equal node.value, ''
 
+check "the value of a checkbox, a radio button or a hidden input is its value attribute" do
+	let box = make('input')
+	box.setAttribute('type','checkbox')
+	assert.equal box.value, 'on'
+	box.value = ''
+	assert.equal String(box), '<input type="checkbox" value="">'
+	assert.equal box.value, ''
+	let hidden = make('input')
+	hidden.setAttribute('type','hidden')
+	assert.equal hidden.value, ''
+	hidden.value = null
+	assert.equal String(hidden), '<input type="hidden" value="">'
+	assert.equal String(<input type='radio' name='pick' value=''>), '<input type="radio" name="pick" value="">'
+
 check "the value of a textarea is its text" do
 	let node = make('textarea')
 	node.value = 'a < b'

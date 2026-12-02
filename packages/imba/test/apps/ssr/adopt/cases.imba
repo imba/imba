@@ -83,6 +83,19 @@ add 'attrs', 'a-attrs', (do {name: 'Ada', num: 1, on: yes, off: no, tone: 'red',
 	S.id = 8
 	S.label = null
 
+# The value attribute holds the value of these inputs. A checkbox or a radio
+# button with no value attribute has the value 'on'.
+tag a-values
+	def render
+		<self>
+			<input type='checkbox' name='answer' value=S.empty>
+			<input type='radio' name='pick' value=S.empty>
+			<input type='hidden' name='token' value=S.token>
+
+add 'values', 'a-values', (do {empty: '', token: 't1'}), do
+	S.empty = 'x'
+	S.token = ''
+
 tag a-branches
 	def render
 		<self>

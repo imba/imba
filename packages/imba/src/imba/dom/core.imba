@@ -1227,7 +1227,28 @@ export class HTMLHtmlElement < HTMLElement
 		return
 
 export class HTMLSelectElement < HTMLElement
+
+# The input types whose value attribute holds the value (the value modes
+# "default" and "default/on" of HTML), with the value when the attribute is absent.
+const VALUE_IN_ATTRIBUTE = new Map([
+	['hidden',''], ['submit',''], ['image',''], ['reset',''], ['button','']
+	['checkbox','on'], ['radio','on']
+])
+const INPUT_VALUE = idlDescriptor('value',INTERFACES.HTMLInputElement[1])
+
 export class HTMLInputElement < HTMLElement
+	get value
+		let type = self.type
+		if VALUE_IN_ATTRIBUTE.has(type)
+			return self.getAttribute('value') ?? VALUE_IN_ATTRIBUTE.get(type)
+		INPUT_VALUE.get.call(self)
+
+	set value value
+		if VALUE_IN_ATTRIBUTE.has(self.type)
+			self.setAttribute('value',value === null ? '' : String(value))
+		else
+			INPUT_VALUE.set.call(self,value)
+
 export class HTMLTextAreaElement < HTMLElement
 export class HTMLButtonElement < HTMLElement
 export class HTMLOptionElement < HTMLElement
