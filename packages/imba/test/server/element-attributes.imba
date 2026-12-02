@@ -95,6 +95,19 @@ check "style is an attribute, and its text replaces the declarations" do
 	el.setAttribute('style','left: 1px;')
 	assert.equal String(el), '<div style="left: 1px;"></div>'
 
+check "an empty style attribute is an attribute, also after code reads style" do
+	let el = <div>
+	el.setAttribute('style','')
+	assert.strictEqual el.getAttribute('style'), ''
+	assert.equal el.hasAttribute('style'), yes
+	assert.equal String(el), '<div style=""></div>'
+	assert.ok el.style
+	assert.strictEqual el.getAttribute('style'), ''
+	assert.equal String(el), '<div style=""></div>'
+	el.removeAttribute('style')
+	assert.equal el.hasAttribute('style'), no
+	assert.equal String(el), '<div></div>'
+
 check "dataset gives the data attributes with camelCase keys" do
 	let el = <div>
 	el.dataset.fooBar = 1

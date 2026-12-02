@@ -170,13 +170,14 @@ def deleteAttribute el, name
 	return
 
 # Gives the value of the attribute `name` of the element `el`, or null. The
-# server writes no empty `class` or `style` attribute, so an empty one gives null.
+# server writes no empty `class` attribute, so an empty class gives null.
 def readAttribute el, name
 	if name == 'class'
 		return classText(el) or null
-	if name == 'style'
-		return styleText(el) or null
 	let attrs = el.attributes
+	if name == 'style'
+		let text = styleText(el)
+		return (text or HAS_OWN.call(attrs,'style')) ? text : null
 	HAS_OWN.call(attrs,name) ? attrs[name] : null
 
 # Returns the property descriptor of the IDL property `name`.
@@ -1421,7 +1422,7 @@ export class Element < Node
 
 		if style
 			let rules = styleText(self)
-			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules
+			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules or HAS_OWN.call(attrs,'style')
 
 		out.html += '>'
 		return if voidElements[typ]
