@@ -17514,9 +17514,13 @@ class Tag extends TagLike {
   placeRef() {
     let p = this.parent();
     if (p instanceof Tag && p.isDynamicType()) {
-      return p.isDetached() || p.tvar() == p.fragment().tvar()
-        ? p.placeRef()
-        : p.fragment().tvar();
+      // A dynamic tag in a tag body, a branch or a loop is placed under the
+      // node of its fragment. The single child of a `<slot>` has the variable
+      // of the slot, so its fragment does not give its place.
+      let fragment = p._consumedBy && p.fragment();
+      return fragment && fragment.tvar() != p.tvar()
+        ? fragment.tvar()
+        : p.placeRef();
     }
     if (!p && !this.isMemoized()) return null;
     return this.parentRef();

@@ -421,6 +421,38 @@ add 'dynname', 'a-dynname', (do {name: 'Ada', link: no}), do
 	S.name = 'Eve'
 	S.link = yes
 
+# Dynamic tags whose expression makes a tag: in an `if` branch, after another
+# element of a branch, in a nested branch, in a branch of `<self>`, and in a
+# method that returns a dynamic tag with a branch. The made tag takes the
+# server node at the place of its dynamic tag.
+def same el
+	el
+
+tag a-made
+	def turn
+		let el = #turn ||= <div.turn>
+		<(el) .open=S.on>
+			if S.on
+				<(same(<p.in-turn> "turn {S.name}")) .box>
+	def render
+		<self>
+			<div.one>
+				if S.on
+					<(same(<p.made> "one {S.name}")) .box>
+			<div.two>
+				if S.on
+					<b> "first"
+					<(same(<p.made> "two")) .box>
+			<div.three>
+				if S.on
+					if S.name
+						<(same(<p.made> "three")) .box>
+			if S.on
+				<(same(<p.made.four> "four")) .box>
+			<(turn!)>
+
+add 'made', 'a-made', (do {on: yes, name: 'Ada'}), (do S.name = 'Eve')
+
 # ---------------------------------------------------------------------------
 
 # An `if` branch with one element at the end of its parent, and an `if`
