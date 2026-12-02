@@ -1457,13 +1457,19 @@ export class Element < Node
 		out.html += '>'
 		return if voidElements[typ]
 
-		let start = out.html.length
 		out.depth++
-		self.#writeInner(out,typ,hash)
+		if leadingNewlineElements[typ]
+			# The HTML parser drops a line feed right after the start tag. The
+			# content goes into its own string, because a read of the first
+			# character copies all of the string.
+			let before = out.html
+			out.html = ''
+			self.#writeInner(out,typ,hash)
+			let inner = out.html
+			out.html = before + (inner.charCodeAt(0) === 10 ? '\n' : '') + inner
+		else
+			self.#writeInner(out,typ,hash)
 		out.depth--
-		# the HTML parser drops a line feed right after the start tag
-		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10
-			out.html = out.html.slice(0,start) + '\n' + out.html.slice(start)
 		if out.stop
 			# renderStream writes the end tag when it goes on after the stop
 			out.frames[out.frames.length - 1].end = '</' + typ + '>'
