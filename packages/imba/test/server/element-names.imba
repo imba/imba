@@ -28,6 +28,7 @@ check "an HTML element gives its name in uppercase, and its local name in lowerc
 	assert.deepEqual names(<input>), ['INPUT','INPUT','input']
 	assert.deepEqual names(<names-row>), ['NAMES-ROW','NAMES-ROW','names-row']
 	assert.deepEqual names(document.createDocumentFragment!), ['#document-fragment',undefined,undefined]
+	assert.strictEqual document.createDocumentFragment!.namespaceURI, undefined
 	assert.deepEqual names(document.createTextNode('t')), ['#text',undefined,undefined]
 
 check "a component that extends a native element has the names of that element" do

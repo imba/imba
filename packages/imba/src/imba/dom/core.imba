@@ -1598,11 +1598,14 @@ export class DocumentFragment < Element
 	get nodeName
 		'#document-fragment'
 
-	# A fragment has no tag name and no local name, as in the browser.
+	# A fragment has no tag name, local name or namespace, as in the browser.
 	get tagName
 		undefined
 
 	get localName
+		undefined
+
+	get namespaceURI
 		undefined
 
 	def #writeHTML out, parentName
