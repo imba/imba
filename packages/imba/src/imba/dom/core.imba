@@ -1375,17 +1375,22 @@ export def renderStream create, write, o = {}
 	let longest = 0
 	let first = null
 
+	# A slice can start in a slice of another renderStream, for example in its
+	# `create`. At its end, the slice sets the values of that slice again.
+	let outer = null
+
 	let startSlice = do
 		sliceStart = global.performance.now!
 		deadline = sliceStart + budget
+		outer = {active: serverSlice.active, deadline: serverSlice.deadline, deferred: serverSlice.deferred}
 		serverSlice.active = inSlice = yes
 		serverSlice.deadline = deadline
 		serverSlice.deferred = deferred
 
 	let endSlice = do
 		return unless inSlice
-		serverSlice.active = inSlice = no
-		serverSlice.deferred = null
+		inSlice = no
+		Object.assign(serverSlice,outer)
 		longest = Math.max(longest, global.performance.now! - sliceStart)
 
 	# A promise from `write` that the next slice waits for.

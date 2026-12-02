@@ -175,6 +175,17 @@ def main
 		let chunks = await stream(do <div> <stream-writer>)
 		assert.equal chunks.join(''), once
 
+	await check "a render in slices that starts in create of another one keeps the deferred components of that one" do
+		let once = String(<div> <stream-inner>)
+		let second = null
+		let create = do
+			let page = <div> <stream-inner>
+			second = renderStream((do <p> "second"), (do(chunk) chunk), budget: 100)
+			page
+		let chunks = await stream(create)
+		await second
+		assert.equal chunks.join(''), once
+
 	await check "renderStream does not render an html element" do
 		await assert.rejects(stream(do <html> <body> "x"), /renderStream does not support an <html> element/)
 
