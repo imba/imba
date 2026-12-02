@@ -11,7 +11,8 @@
 //   u  URL               u?  URL, null removes the attribute
 //   e  enumerated: detail is the value when the attribute is absent
 //   e? enumerated, null removes the attribute
-//   b  boolean: present or absent
+//   b  boolean: present or absent. The detail true: the property is true while the
+//      attribute is absent, so the property keeps a state of its own (async of a script)
 //   h  boolean that also keeps the keyword "until-found"
 //   k  boolean written as a keyword: details are the keywords for true and false,
 //      and the value when the attribute is absent
@@ -268,7 +269,7 @@ export const INTERFACES = {
 	HTMLPictureElement: ["HTMLElement", {}],
 	HTMLPreElement: ["HTMLElement", {"width": "l"}],
 	HTMLProgressElement: ["HTMLElement", {"value": "d", "max": ["d","max",1]}],
-	HTMLScriptElement: ["HTMLElement", {"src": "u", "type": "s", "noModule": "b", "charset": "s", "async": "b", "defer": "b", "crossOrigin": "e?", "text": "text", "referrerPolicy": "e?", "fetchPriority": ["e","fetchpriority","auto"], "event": "s", "htmlFor": ["s","for"], "integrity": "s", "blocking": "t"}],
+	HTMLScriptElement: ["HTMLElement", {"src": "u", "type": "s", "noModule": "b", "charset": "s", "async": ["b","async",true], "defer": "b", "crossOrigin": "e?", "text": "text", "referrerPolicy": "e?", "fetchPriority": ["e","fetchpriority","auto"], "event": "s", "htmlFor": ["s","for"], "integrity": "s", "blocking": "t"}],
 	HTMLSelectElement: ["HTMLElement", {"autocomplete": "e", "disabled": "b", "multiple": "b", "name": "s", "required": "b", "size": "l", "value": "v"}, {"form": "s"}],
 	HTMLSlotElement: ["HTMLElement", {"name": "s"}],
 	HTMLSourceElement: ["HTMLElement", {"src": "u", "type": "s", "srcset": "s", "sizes": "s", "media": "s", "width": "l", "height": "l"}],

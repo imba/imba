@@ -68,6 +68,12 @@ test 'a name of the attribute table sets its content attribute' do
 	let meta = <meta property='og:title'>
 	eq meta.getAttribute('property'), 'og:title'
 
+test 'async=no stops the async state that a new script has with no attribute' do
+	let el = <script async=no>
+	eq el.async, no
+	let on = <script async>
+	eq on.getAttribute('async'), ''
+
 test 'a keyword attribute keeps a string' do
 	let el = <div translate='no'>
 	eq el.translate, false
