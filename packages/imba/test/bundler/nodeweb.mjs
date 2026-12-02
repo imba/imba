@@ -120,6 +120,19 @@ test('imba run --platform nodeweb runs the entry in development mode, and stops'
 	assert.deepStrictEqual(ran, { ...out, env: ['app-name', 'public-value', null, null, 'development'] })
 })
 
+test('--esm keeps the platform nodeweb', () => {
+	const esm = imbaCommand(['build', '--platform', 'nodeweb', '--esm', 'main.imba', '-o', 'out-esm'])
+	assert.strictEqual(esm.status, 0, 'build failed: ' + esm.stdout + esm.stderr)
+	const ran = result(spawnSync(process.execPath, [path.join(tmp, 'out-esm', 'main.mjs')], { cwd: tmp, encoding: 'utf8' }))
+	assert.deepStrictEqual(ran.flags, [true, true, false, false])
+})
+
+test('imba run stops with an error for an unknown platform', () => {
+	const res = imbaCommand(['run', '--platform', 'nodweb', 'main.imba'])
+	assert.notStrictEqual(res.status, 0, 'the run did not fail: ' + res.stdout)
+	assert.match(res.stdout + res.stderr, /unknown platform 'nodweb'/)
+})
+
 fs.rmSync(tmp, { recursive: true, force: true })
 
 if (failed) {
