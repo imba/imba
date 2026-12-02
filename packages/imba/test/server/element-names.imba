@@ -53,4 +53,15 @@ check "a link with route-to gets its href, as in the browser" do
 	assert.equal String(<a route-to='/about'> 'About'), '<a href="/about">About</a>'
 	assert.equal String(<names-link route-to='/x'>), "<a is='names-link' class=\"_ssr_\" href=\"/x\">y</a>"
 
+check "a bound field gets its value, and a bound checkbox or radio button its checked state" do
+	let state = {name: 'Ada', agree: yes, choice: 'on', size: 'm', tags: ['b']}
+	let form = <form>
+		<input.name bind=state.name>
+		<input.agree type='checkbox' bind=state.agree>
+		# a radio button with no value attribute has the value "on"
+		<input.choice type='radio' bind=state.choice>
+		<input.size type='radio' value='s' bind=state.size>
+		<input.tag type='checkbox' value='b' bind=state.tags>
+	assert.equal String(form), '<form><input class="name" value="Ada"><input class="agree" type="checkbox" checked=""><input class="choice" type="radio" checked=""><input class="size" type="radio" value="s"><input class="tag" type="checkbox" value="b" checked=""></form>'
+
 process.exit(1) if failed
