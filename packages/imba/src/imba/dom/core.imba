@@ -668,8 +668,9 @@ def viableNextSibling node, nodes
 
 # Throws a HierarchyRequestError when `node` is `parent` or an ancestor of
 # `parent`, as the DOM does: the insert would make a cycle in the tree.
+# A node with no `childNodes`, such as a custom server node, has no descendants.
 def checkHierarchy parent, node
-	if node === parent or (node.childNodes.length and node.contains(parent))
+	if node === parent or (node.childNodes..length and node.contains(parent))
 		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
 	return
 
