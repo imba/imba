@@ -92,6 +92,12 @@ test 'class= adds class names as flags do' do
 	assert el2.classList.contains('a')
 	assert el2.classList.contains('c')
 
+test 'class= splits a literal at ASCII whitespace only' do
+	# the space in the literal is U+00A0, which is not ASCII whitespace
+	let el = <div class='one two'>
+	eq el.classList.length, 1
+	eq el.className, 'one' + String.fromCharCode(160) + 'two'
+
 extend tag element
 	set badge value
 		setAttribute('data-badge',value)

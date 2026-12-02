@@ -98,8 +98,9 @@ class AttributeTokenList
 	set value value
 		#node.setAttribute(#name,String(value))
 
+	# HTML splits the tokens at ASCII whitespace only.
 	get #tokens
-		self.value.split(/\s+/).filter(do(token) token)
+		self.value.split(/[\t\n\f\r ]+/).filter(do(token) token)
 
 	get length
 		#tokens.length

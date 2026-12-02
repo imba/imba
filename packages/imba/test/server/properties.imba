@@ -82,6 +82,13 @@ check "a token list property sets and reads its attribute" do
 	assert.equal String(node), '<a rel="noopener noreferrer"></a>'
 	assert.ok node.relList.contains('noopener')
 
+check "a token list splits its attribute at ASCII whitespace only" do
+	let node = make('a')
+	let nbsp = String.fromCharCode(160)
+	node.setAttribute('rel','one' + nbsp + 'two')
+	assert.equal node.relList.length, 1
+	assert.equal node.relList.contains('one' + nbsp + 'two'), yes
+
 check "the checked state writes the checked attribute" do
 	let node = make('input')
 	node.checked = yes

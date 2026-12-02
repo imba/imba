@@ -63,6 +63,10 @@ check "class= adds class names as flags do" do
 	assert.equal String(<div.a class="b">), '<div class="a b"></div>'
 	assert.equal String(<div.a class=name>), '<div class="a c"></div>'
 
+check "class= splits a literal at ASCII whitespace only" do
+	# the space in the literal is U+00A0, which is not ASCII whitespace
+	assert.equal String(<div class='one two'>), '<div class="one' + String.fromCharCode(160) + 'two"></div>'
+
 extend tag element
 	set badge value
 		setAttribute('data-badge',value)

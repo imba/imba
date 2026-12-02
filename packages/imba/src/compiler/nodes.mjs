@@ -17251,8 +17251,9 @@ class Tag extends TagLike {
         }
         let raw = value instanceof Str && !value.isTemplate() ? value.raw() : null;
         if (raw != null && !/['"`\\{}\r\n]/.test(raw)) {
-          // a class name stays in the order of the source, with the flags
-          for (let name of raw.split(/\s+/)) {
+          // a class name stays in the order of the source, with the flags.
+          // HTML splits the names at ASCII whitespace only.
+          for (let name of raw.split(/[\t\n\f\r ]+/)) {
             if (name) parts.push(name);
           }
           continue;
