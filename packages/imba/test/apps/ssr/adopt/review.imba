@@ -95,6 +95,7 @@ def runs
 		['throw', serverHTML('v-throws')]
 		['fragments', serverHTML('v-frags')]
 		['slot-fragments', serverHTML('v-slotfrags')]
+		['svg-server', serverHTML('v-icon')]
 		# server HTML without the hash of the svg content
 		['svg-same', '<v-icon class="_ssr_"><svg><path d="M0 0"></path></svg></v-icon>']
 		['svg-other', '<v-icon class="_ssr_"><svg><circle r="5"></circle></svg></v-icon>']
@@ -190,6 +191,21 @@ def siblingFragments app, fresh, res
 def slotFragments app, fresh, res
 	compareAfter(app,fresh,res,'v-slotfrags')
 
+# The server HTML of `<svg src>` has the hash of its content.
+def svgServer app, fresh, res
+	let root = app.firstElementChild
+	let svg = root.querySelector('svg')
+	let first = svg.firstChild
+	startCounting!
+	res.kinds = kinds(await adoptAndWait(adopt,root,{dev: yes}))
+	stopCounting!
+	res.created = created!
+	res.innerHTMLWrites = count.innerHTML
+	root.render!
+	res.svg = svg.innerHTML
+	res.sameNodes = root.querySelector('svg') === svg and svg.firstChild === first
+	res.hashLeft = svg.hasAttribute('data-ssr-h')
+
 # The server HTML of `<svg src>` has no hash of its content.
 def svgHandMade app, fresh, res
 	let root = app.firstElementChild
@@ -238,6 +254,7 @@ const RUNS = {
 	'throw': deferredThrow
 	'fragments': siblingFragments
 	'slot-fragments': slotFragments
+	'svg-server': svgServer
 	'svg-same': svgHandMade
 	'svg-other': svgHandMade
 	'extra-attribute': extraAttribute
@@ -351,6 +368,14 @@ describe "keyed fragments in a slot" do
 		eq r.errors, []
 
 describe "the content of an svg from src" do
+	test "with the server HTML, the adoption keeps the svg content and has no repair" do
+		let r = await result('svg-server')
+		eq r.sameNodes, yes
+		eq r.created, 0
+		eq r.innerHTMLWrites, 0
+		eq r.hashLeft, no
+		eq r.kinds, []
+
 	test "with the same content and no hash, the browser writes its content and reports it" do
 		let r = await result('svg-same')
 		eq r.svg, '<path d="M0 0"></path>'
@@ -362,6 +387,7 @@ describe "the content of an svg from src" do
 		eq r.kinds, ['html']
 
 	test "the runs have no error" do
+		eq (await result('svg-server')).errors, []
 		eq (await result('svg-same')).errors, []
 		eq (await result('svg-other')).errors, []
 
