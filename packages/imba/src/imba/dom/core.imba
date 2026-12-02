@@ -572,16 +572,22 @@ class DataSet
 	def has target, key
 		self.#value(key) != null or Reflect.has(target,key)
 
+	# Removes the data attribute only when `key` is the key of a data attribute,
+	# as in the browser: `delete dataset['foo-bar']` keeps `data-foo-bar`.
 	def deleteProperty target, key
-		return Reflect.deleteProperty(target,key) unless typeof key == 'string'
+		return Reflect.deleteProperty(target,key) if self.#value(key) == null
 		el.removeAttribute(dataAttributeName(key))
 		return yes
 
+	# Gives the keys of the data attributes, then the own keys of `target`,
+	# for example a symbol that code set on `dataset`.
 	def ownKeys target
 		let keys = []
 		for own name of el.attributes
 			let key = datasetKey(name)
 			keys.push(key) unless key == null
+		for key in Reflect.ownKeys(target)
+			keys.push(key) unless keys.indexOf(key) >= 0
 		return keys
 
 	def getOwnPropertyDescriptor target, key

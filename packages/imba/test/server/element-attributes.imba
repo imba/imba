@@ -118,4 +118,19 @@ check "dataset gives the data attributes with camelCase keys" do
 	assert.equal el.getAttribute('data--up'), 'u'
 	assert.equal JSON.stringify(el.dataset), '{"x":"null","aBC":"2","q-R":"5","":"6","Up":"u"}'
 
+check "delete on dataset removes only the attribute of a key, and the own keys include a symbol" do
+	let el = <div>
+	el.dataset.pageId = '7'
+	delete el.dataset['page-id']
+	assert.equal el.getAttribute('data-page-id'), '7'
+	let tag = Symbol('tag')
+	el.dataset[tag] = 1
+	assert.deepEqual Reflect.ownKeys(el.dataset), ['pageId',tag]
+	Object.defineProperty(el.dataset,Symbol('fixed'),value: 2)
+	assert.deepEqual Object.keys(el.dataset), ['pageId']
+	delete el.dataset[tag]
+	delete el.dataset.pageId
+	assert.strictEqual el.getAttribute('data-page-id'), null
+	assert.equal Reflect.ownKeys(el.dataset).length, 1
+
 process.exit(1) if failed
