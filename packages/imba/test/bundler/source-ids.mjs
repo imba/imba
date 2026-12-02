@@ -27,8 +27,10 @@ function project(name, version) {
 }
 
 // Builds the project in dir. Each folder has its own cache folder, and HOME is a folder of this test.
+// The build runs without CI, because CI stops the reads of the cache folder.
 function build(dir, ...args) {
 	const env = { ...process.env, HOME: home, IMBA_CACHEDIR: path.join(dir, 'cache') }
+	delete env.CI
 	const res = spawnSync(process.execPath, [imba, 'build', ...args, 'main.imba', '-o', 'out'], { cwd: dir, env, encoding: 'utf8', timeout: 120000 })
 	assert.strictEqual(res.status, 0, 'build failed: ' + res.stdout + res.stderr)
 }
