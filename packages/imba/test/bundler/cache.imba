@@ -93,6 +93,26 @@ def main
 		nfs.writeFileSync(np.join(b,'src','package.json'),'{"sideEffects": false}')
 		assert.equal cache.getSourceId(np.join(a,'src','main.imba')), cache.getSourceId(np.join(b,'src','main.imba'))
 
+	await check "a package.json that starts with a byte order mark starts a package" do
+		let cache = new Cache(cachedir: tmpdir!)
+		let a = makePackage('app','1.0.0')
+		let b = tmpdir!
+		nfs.writeFileSync(np.join(b,'package.json'),'﻿' + JSON.stringify({name: 'app', version: '1.0.0'}))
+		assert.equal cache.getSourceId(np.join(b,'main.imba')), cache.getSourceId(np.join(a,'main.imba'))
+
+	await check "two copies of one package version in node_modules get other source ids, and the same ids in each folder of the app" do
+		let cache = new Cache(cachedir: tmpdir!)
+		# Returns the source id of card.imba in a copy of widget@1.0.0 in node_modules/<owner>/node_modules.
+		let copy = do(app,owner)
+			let dir = np.join(app,'node_modules',owner,'node_modules','widget')
+			nfs.mkdirSync(dir,recursive: yes)
+			nfs.writeFileSync(np.join(dir,'package.json'),JSON.stringify({name: 'widget', version: '1.0.0'}))
+			cache.getSourceId(np.join(dir,'card.imba'))
+		let a = tmpdir!
+		let b = tmpdir!
+		assert.notEqual copy(a,'left'), copy(a,'right')
+		assert.equal copy(a,'left'), copy(b,'left')
+
 	await check "two files that get the same source id stop with an error that names both files" do
 		let cache = new Cache(cachedir: tmpdir!)
 		let pkg = makePackage('app','1.0.0')

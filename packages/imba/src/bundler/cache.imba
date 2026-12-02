@@ -89,17 +89,27 @@ export default class Cache
 		else
 			0
 
-	# Returns the folder, name and version of the package of the folder `dir`:
-	# the nearest package.json at or above `dir` that has a name. A package.json
-	# without a name, for example one that only sets `sideEffects`, does not
-	# start a package. Returns null when no package.json above `dir` has a name.
+	# Returns the folder and the key of the package of the folder `dir`. The
+	# package is the nearest package.json at or above `dir` that has a name. A
+	# package.json without a name, for example one that only sets `sideEffects`,
+	# does not start a package. Returns null when no package.json above `dir` has
+	# a name. The key is the name and version of the package. For a package in
+	# node_modules, the key starts with the folder of the package from the first
+	# node_modules folder: npm can install one version of a package in two
+	# folders, and the two copies are different modules.
 	def packageOf dir
 		return packages.get(dir) if packages.has(dir)
 		let pkg = null
 		let file = np.join(dir,'package.json')
 		if nodefs.existsSync(file)
-			let body = JSON.parse(nodefs.readFileSync(file,'utf8'))
-			pkg = {dir: dir, name: body.name, version: body.version or ''} if body.name
+			let text = nodefs.readFileSync(file,'utf8')
+			# Node accepts a byte order mark at the start of package.json.
+			text = text.slice(1) if text.charCodeAt(0) == 0xFEFF
+			let body = JSON.parse(text)
+			if body.name
+				let at = slash(dir).indexOf('/node_modules/')
+				let place = at >= 0 ? slash(dir).slice(at + 1) + ':' : ''
+				pkg = {dir: dir, key: "{place}{body.name}@{body.version or ''}"}
 		let up = np.dirname(dir)
 		if !pkg and up != dir
 			pkg = packageOf(up)
@@ -107,14 +117,15 @@ export default class Cache
 		return pkg
 
 	# Returns the id of the source file at `path`. The compiler makes the CSS
-	# class names of the file from it. The id comes from the name and version of
-	# the package and the path of the file in the package. So each build of the
-	# same source gives the same ids, in each process and in each folder, and the
-	# files of other packages get other ids.
+	# class names of the file from it. The id comes from the key of the package
+	# and the path of the file in the package. So each build of the same source
+	# gives the same ids, in each process and in each folder, and the files of
+	# other packages get other ids. A file outside a package gets its id from
+	# its full path, so it gets the same id only in the same folder.
 	def getSourceId path
 		return sourceIds.get(path) if sourceIds.has(path)
 		let pkg = packageOf(np.dirname(path))
-		let key = pkg ? "{pkg.name}@{pkg.version}/{slash(np.relative(pkg.dir,path))}" : slash(path)
+		let key = pkg ? "{pkg.key}/{slash(np.relative(pkg.dir,path))}" : slash(path)
 		let hash = createHash('sha1').update(key).digest('hex')
 		let id = idFaucet(parseInt(hash.slice(0,12),16) % SOURCE_ID_COUNT)
 		let other = sourceKeys.get(id)
