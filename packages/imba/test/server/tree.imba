@@ -14,6 +14,13 @@ def check name, cb
 		console.error "not ok - {name}"
 		console.error "    {e.message}"
 
+def throws cb
+	try
+		cb!
+		return 'ok'
+	catch e
+		return e.name
+
 def three
 	<div>
 		<b> "one"
@@ -87,6 +94,35 @@ check "append, prepend, before, after, replaceWith, remove and replaceChildren c
 	el.replaceChildren('z')
 	assert.equal String(el), '<p>z</p>'
 	assert.equal el.childNodes.length, 1
+
+check "a node cannot go into itself or into its descendants, and the tree does not change" do
+	let parent = <div>
+	let child = <p>
+	let old = <b>
+	parent.appendChild(child)
+	child.appendChild(old)
+	assert.equal throws(do child.replaceChildren(parent)), 'HierarchyRequestError'
+	assert.equal throws(do child.appendChild(parent)), 'HierarchyRequestError'
+	assert.equal throws(do child.prepend(parent)), 'HierarchyRequestError'
+	assert.equal throws(do old.before(parent)), 'HierarchyRequestError'
+	assert.equal throws(do old.replaceWith(parent)), 'HierarchyRequestError'
+	assert.equal throws(do parent.append(parent)), 'HierarchyRequestError'
+	assert.strictEqual parent.parentElement, null
+	assert.equal child.firstChild, old
+	assert.equal old.getRootNode!, parent
+
+check "replaceChild throws when the old node is not a child, and the tree does not change" do
+	let target = <div>
+	let frag = document.createDocumentFragment!
+	frag.appendChild(<b>)
+	assert.equal throws(do target.replaceChild(frag,<p>)), 'NotFoundError'
+	assert.equal frag.childNodes.length, 1
+	let other = <div>
+	let moving = <i>
+	other.appendChild(moving)
+	assert.equal throws(do target.replaceChild(moving,<p>)), 'NotFoundError'
+	assert.equal moving.parentNode, other
+	assert.equal String(target), '<div></div>'
 
 check "a fragment inserts its children and becomes empty" do
 	let frag = document.createDocumentFragment!

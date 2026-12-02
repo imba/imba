@@ -656,6 +656,13 @@ def viableNextSibling node, nodes
 		next = next.nextSibling
 	return next
 
+# Throws a HierarchyRequestError when `node` is `parent` or an ancestor of
+# `parent`, as the DOM does: the insert would make a cycle in the tree.
+def checkHierarchy parent, node
+	if node === parent or (node.childNodes.length and node.contains(parent))
+		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
+	return
+
 # Removes the children of the fragment `frag` and returns them in order.
 def takeChildren frag
 	let nodes = frag.childNodes.slice(0)
@@ -1177,6 +1184,7 @@ export class Element < Node
 
 	# As in the DOM, a node that has a parent moves, and a fragment inserts its children.
 	def appendChild child
+		checkHierarchy(self,child)
 		if child isa DocumentFragment
 			for node in takeChildren(child)
 				self.appendChild(node)
@@ -1194,6 +1202,9 @@ export class Element < Node
 		return child
 
 	def replaceChild newChild, oldChild
+		checkHierarchy(self,newChild)
+		unless oldChild and oldChild.parentNode === self
+			throw new DOMException('The node to be replaced is not a child of this node.','NotFoundError')
 		return oldChild if newChild == oldChild
 		if newChild isa DocumentFragment
 			for node in takeChildren(newChild)
@@ -1208,6 +1219,7 @@ export class Element < Node
 		return oldChild
 
 	def insertBefore node, before
+		checkHierarchy(self,node)
 		before = before.nextSibling if before === node
 		return appendChild(node) unless before
 		if node isa DocumentFragment
@@ -1318,6 +1330,7 @@ export class Element < Node
 
 	def replaceChildren ...nodes
 		let node = nodeFrom(nodes)
+		checkHierarchy(self,node) if node
 		#clearChildren!
 		self.appendChild(node) if node
 		return
