@@ -15238,6 +15238,12 @@ class TagAttr extends TagPart {
       }
     }
 
+    // The value of a select selects an option by its rich value, which the
+    // bind module keeps.
+    if (!this._ns && this._key == "value" && this._tag.tagName() == "select") {
+      STACK.use("dom_bind");
+    }
+
     if (!this._ns && this._key == "ease") {
       STACK.use("dom_transitions");
     }
@@ -18784,6 +18790,9 @@ class Tag extends TagLike {
     }
 
     let flagsToConcat = [];
+    // A select selects its value among its options. Thus the code that sets
+    // the value of a select runs after the code of its children.
+    let afterChildren = [];
 
     for (
       let i = 0, items = this._attributes, len = items.length, item;
@@ -18791,6 +18800,7 @@ class Tag extends TagLike {
       i++
     ) {
       item = items[i];
+      let start = out.length;
       if (item._chain && item._chain.length && !(item instanceof TagHandler)) {
         let mods = item.modifiers();
         let dyn = !mods.isStatic();
@@ -19107,6 +19117,14 @@ class Tag extends TagLike {
           }
         }
       }
+      if (
+        item instanceof TagAttr &&
+        !item._ns &&
+        item._key == "value" &&
+        this.tagName() == "select"
+      ) {
+        afterChildren.push(...out.splice(start));
+      }
     }
 
     if (
@@ -19233,6 +19251,8 @@ class Tag extends TagLike {
         add(item.c(o));
       }
     }
+
+    out.push(...afterChildren);
 
     if (shouldEnd) {
       if (!parent && !isSelf) {
