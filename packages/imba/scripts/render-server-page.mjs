@@ -12,10 +12,11 @@ import os from 'os'
 import path from 'path'
 import { createRequire } from 'module'
 
-// The plugin that compiles the .imba files of the Imba package in `root` for
-// node. It resolves `imba` and `imba/<name>` to the source files of the
-// package, with the `imba` condition of its exports.
-function imbaPlugin(root, compiler) {
+// The plugin that compiles the .imba files of the Imba package in `root` with
+// the compiler options `options` (default: for node). It resolves `imba` and
+// `imba/<name>` to the source files of the package, with the `imba` condition
+// of its exports.
+export function imbaPlugin(root, compiler, options = { platform: 'node' }) {
 	const packageExports = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8')).exports
 	const resolveImba = (specifier) => {
 		let entry = packageExports['.' + specifier.slice(4)]
@@ -23,7 +24,7 @@ function imbaPlugin(root, compiler) {
 		return entry ? path.join(root, entry) : null
 	}
 	return {
-		name: 'imba-node',
+		name: 'imba-source',
 		setup(build) {
 			build.onResolve({ filter: /^imba(\/[\w-]+)?$/ }, (args) => {
 				const file = resolveImba(args.path)
@@ -31,7 +32,7 @@ function imbaPlugin(root, compiler) {
 			})
 			build.onLoad({ filter: /\.imba$/ }, async (args) => {
 				const body = await fs.promises.readFile(args.path, 'utf-8')
-				const out = compiler.compile(body, { platform: 'node', format: 'esm', sourcePath: args.path, raiseErrors: false })
+				const out = compiler.compile(body, Object.assign({ format: 'esm', sourcePath: args.path, raiseErrors: false }, options))
 				if (out.errors && out.errors.length) {
 					return { errors: out.errors.map((e) => ({ text: e.message, location: { file: args.path } })) }
 				}

@@ -1,6 +1,7 @@
 # Checks the attributes that the server DOM (src/imba/dom/core.imba) writes.
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
+import {hashString} from '../../src/imba/dom/hash'
 
 let failed = 0
 
@@ -32,5 +33,15 @@ check "classList.remove removes the class name" do
 	let el = <div.a.b.c>
 	el.classList.remove('b')
 	assert.equal String(el), '<div class="a c"></div>'
+
+check "hashString gives the 32-bit FNV-1a hash in base 36" do
+	assert.equal hashString(''), (0x811c9dc5).toString(36)
+	assert.equal hashString('foobar'), (0xbf9cf968).toString(36)
+
+check "content from innerHTML gets its hash when the page can be adopted" do
+	let html = '<b>bold</b> text'
+	assert.equal String(<div.md innerHTML=html>), '<div class="md"><b>bold</b> text</div>'
+	assert.equal imba.writeHTML(<div.md innerHTML=html>, adoptable: yes).html, "<div class=\"md\" data-ssr-h=\"{hashString(html)}\"><b>bold</b> text</div>"
+	assert.equal imba.writeHTML(<div.md innerHTML=''>, adoptable: yes).html, '<div class="md"></div>'
 
 process.exit(1) if failed

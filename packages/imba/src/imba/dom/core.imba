@@ -11,6 +11,7 @@ import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {getDeepPropertyDescriptor} from '../utils'
+import {hashString} from './hash'
 
 const manifest = {}
 
@@ -34,6 +35,7 @@ export def use_window
 
 # The HTML parser drops a line feed that comes right after these start tags.
 const leadingNewlineElements = {pre: yes, textarea: yes, listing: yes}
+const textOnlyElements = {script: yes, style: yes, textarea: yes, title: yes, xmp: yes, iframe: yes, noembed: yes, noframes: yes, noscript: yes, plaintext: yes}
 
 const voidElements = {
 	area: yes
@@ -475,6 +477,13 @@ export class Text < Node
 	get outerHTML
 		self.textContent
 
+# The last ` data-ssr` number in the current serialization, and the depth of
+# nested `outerHTML` calls (the number starts again at depth 0).
+let adoptIds = 0
+let adoptDepth = 0
+# Yes while `writeHTML` writes HTML with the adoption marks.
+let adoptMarks = no
+
 export class Comment < Node
 
 	def constructor value
@@ -490,6 +499,66 @@ export class Comment < Node
 		if self.tag and self.tag.toNodeString
 			return self.tag.toNodeString()
 		self.outerHTML
+
+# The start of slot content: `<!--[N-->` for the default slot of the
+# component with ` data-ssr="N"`, `<!--[N.name-->` for a named slot.
+class SlotStart < Comment
+	def constructor slot
+		super('')
+		#slot = slot
+
+	get outerHTML
+		let slot = #slot
+		let id = slot.##up..#adoptId
+		return '' unless adoptMarks and id
+		let name = slot.#slotName
+		"<!--[{id}{name == '__' ? '' : '.' + name}-->"
+
+# Called by fragments for slot content. The start writes HTML only when
+# `writeHTML` writes the adoption marks, so a render can come before that call.
+export def createSlotStart slot
+	new SlotStart(slot)
+
+###
+Gives the HTML of `node` in an object: {html}. The HTML is the text of
+`String(node)`. With `adoptable: yes`, the HTML also has the adoption marks,
+which `adopt` of `imba/adopt` reads in the browser. The `adoptable` option is
+experimental, as `imba/adopt` is.
+###
+export def writeHTML node, o = {}
+	let outside = adoptMarks
+	adoptMarks = !!o.adoptable
+	try
+		return {html: String(node)}
+	finally
+		adoptMarks = outside
+
+# The children of `el` as HTML that the browser can adopt: a Text node that
+# follows another Text node, or that is empty, gets `<!--|-->` first, so the
+# browser parser keeps one node for each.
+def adoptableHTML el
+	let o = ""
+	let textBefore = no
+	for item in el.childNodes
+		let str = null
+		if typeof item == 'string'
+			str = item
+		elif item isa Number
+			str = "" + item
+		elif item isa Text
+			str = String(item.textContent ?? '')
+		if str !== null
+			if str === ''
+				o += '<!--|-->'
+				textBefore = no
+				continue
+			o += '<!--|-->' if textBefore
+			textBefore = yes
+			o += escapeTextContent(str,el.nodeName)
+		elif item
+			textBefore = no
+			o += item.outerHTML
+	return o
 
 export class Element < Node
 
@@ -605,6 +674,10 @@ export class Element < Node
 		if self.textContent != undefined
 			return escapeTextContent(self.textContent,self.nodeName)
 
+		# the browser reads the content of these elements as text: no marks
+		if adoptMarks and !textOnlyElements[self.nodeName]
+			return adoptableHTML(self)
+
 		# Adjacent text children are escaped as one string:
 		# in a script or a style, each of them can hold a part of an end tag.
 		let text = ""
@@ -637,8 +710,20 @@ export class Element < Node
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
 			self.dehydrate!
 
+		#adoptId = null
+		if adoptMarks
+			adoptIds = 0 if adoptDepth == 0
+			if self.__slots
+				for own name,slot of self.__slots
+					if slot and slot.parentNode
+						#adoptId = ++adoptIds
+						break
+
 		sel += " id=\"{escapeAttributeValue(idattr)}\"" if idattr
 		sel += " class=\"{escapeAttributeValue(cls)}\"" if cls
+		sel += " data-ssr=\"{#adoptId}\"" if #adoptId and adoptMarks
+		# `imba.adopt` keeps this content when the browser sets a value with the same hash
+		sel += " data-ssr-h=\"{hashString(String(#innerHTML))}\"" if #innerHTML and adoptMarks
 
 		for own key,value of self.attributes
 			continue if key == 'id' and idattr
@@ -656,7 +741,12 @@ export class Element < Node
 		if voidElements[typ]
 			return "<{sel}>"
 		else
-			let html = self.innerHTML
+			adoptDepth++
+			let html
+			try
+				html = self.innerHTML
+			finally
+				adoptDepth--
 			html = '\n' + html if html[0] == '\n' and leadingNewlineElements[typ]
 			return "<{sel}>{html}</{typ}>"
 
@@ -966,6 +1056,14 @@ MAP['svg_svg'].klass = SVGSVGElement
 getTagType('')
 getTagType('HTML')
 getTagType('SVG')
+
+# Returns the element of the reference `name` (`<div$name>`) of `owner`, with
+# `up` as its parent in the render tree. `place` is the node that a detached
+# element is placed under.
+export def getReference owner, name, up, place
+	let el = owner[name]
+	el.##up = up
+	return el
 
 export def createElement name, parent, flags, text
 	# struggling with this thing here

@@ -1,15 +1,13 @@
 # imba$stdlib=1
-import {Element} from './core'
+import {Element,defineTag} from './core'
 import {Component} from './component.imba'
 import {createSlot} from './fragment'
 
-class TeleportHook < Component
+# The element at the place of `<teleport>` or `<global>`. Its content goes
+# into a slot that is not a child of the element, so a server render writes
+# the element and no content.
+class TeleportBase < Component
 	prop to
-
-	def build
-		#listeners = []
-		win = global
-		doc = global.document
 
 	def setup
 		setAttribute('style',"display:none !important;")
@@ -17,6 +15,13 @@ class TeleportHook < Component
 	def #getSlot name, ctx
 		#slot ||= createSlot(0,#parent)
 		return #slot
+
+class TeleportHook < TeleportBase
+
+	def build
+		#listeners = []
+		win = global
+		doc = global.document
 
 	get #container
 		# FIXME the outer container is currently disabled
@@ -46,6 +51,9 @@ class TeleportHook < Component
 		##container ? (##container.className=val) : super
 
 	def #afterVisit
+		# During an adoption, the hook commits once. The adoption then removes
+		# the server nodes in the hook, and mounts the hook when it ends.
+		commit! if ##claimAt !== undefined
 		if mounted? and #slot and !#slot.parentNode
 			#slot.#insertInto(domTarget)
 
@@ -93,9 +101,17 @@ class GlobalHook < TeleportHook
 		self.addEventListener('resize',handler,o)
 		return handler
 
+class ServerTeleportHook < TeleportBase
+class ServerGlobalHook < TeleportBase
+
 if global.customElements
 	global.customElements.define('i-teleport',TeleportHook)
 	global.customElements.define('i-global',GlobalHook)
+else
+	# On the server, a hook writes its element and no content. The browser
+	# renders the content when the hook mounts.
+	defineTag('i-teleport',ServerTeleportHook)
+	defineTag('i-global',ServerGlobalHook)
 
 export def use_dom_teleport
 	global.imba.uses_dom_teleport = yes

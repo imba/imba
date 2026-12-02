@@ -645,6 +645,7 @@ export default class Bundle < Component
 				'std': 'src/utils/std/std.imba'
 				'spec': 'src/utils/spec.imba'
 				'runtime': 'src/imba/runtime.mjs'
+				'adopt': 'src/imba/adopt.imba'
 			}
 
 			if web? and esm? and run? and process.env.WEBCONTAINER and rel == 'runtime'

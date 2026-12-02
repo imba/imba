@@ -3,6 +3,7 @@
 import {Flags} from './flags'
 import {getDeepPropertyDescriptor} from '../utils'
 import {RenderContext,createRenderContext,renderer} from './context'
+import {claim,claimDOM} from './claim-state'
 
 const IEvent = window.Event
 const IUIEvent = window.UIEvent
@@ -174,6 +175,11 @@ extend class Node
 	def #getDynamicContext sym,key
 		#getRenderContext(sym).#getRenderContext(key)
 
+	# The node that holds the claim cursor for children made under this node,
+	# while it is under adoption; otherwise null.
+	get #claimHolder
+		##claimAt === undefined ? null : self
+
 	def #insertChild newnode, refnode
 		newnode.#insertInto(self,refnode)
 
@@ -190,6 +196,9 @@ extend class Node
 
 	# can override if the element itself wants ot deal with this
 	def #insertInto parent, before = null
+		if claim.depth
+			return this if claim.insert(self,parent)
+			before ||= claim.before(parent)
 		# TODO add renderer.moving handling
 		if before
 			parent.insertBefore(self,before)
@@ -198,6 +207,9 @@ extend class Node
 		return this
 
 	def #insertIntoDeopt parent, before
+		if claim.depth
+			return this if claim.insert(#domNode or self,parent)
+			before ||= claim.before(parent)
 		# TODO add renderer.moving handling
 		if before
 			parent.insertBefore(#domNode or self,before)
@@ -254,6 +266,8 @@ extend class Node
 		this
 
 	def #placeChild item, f, prev
+		if claim.depth and prev === undefined and ##claimAt !== undefined
+			return claim.place(self,item)
 
 		let type = typeof item
 
@@ -353,6 +367,9 @@ extend class Element
 
 	# inline in files or remove all together?
 	def text$ item
+		if claim.depth and ##claimAt !== undefined
+			claim.text(self,item)
+			return this
 		self.textContent = item
 		this
 
@@ -424,7 +441,22 @@ extend class Element
 Element.prototype.setns$ = Element.prototype.setAttributeNS
 Element.prototype.#isRichElement = yes
 
-export def createElement name, parent, flags, text
+# Returns the element of the reference `name` (`<div$name>`) of `owner`, with
+# `up` as its parent in the render tree. `place` is the node that a detached
+# element is placed under; for other elements, `up` is the place. During an
+# adoption, the getter of the reference takes the server element there.
+export def getReference owner, name, up, place
+	let el = claim.depth ? claim.reference(owner,name,place or up) : owner[name]
+	el.##up = up
+	return el
+
+# `place` is the node that a detached element (an `if` branch, a keyed list
+# item, a tag that a method returns) is placed under.
+export def createElement name, parent, flags, text, place
+	return claim.element(name,parent,flags,text,place,no) if claim.depth
+	makeElement(name,parent,flags,text)
+
+def makeElement name, parent, flags, text
 	let el = document.createElement(name)
 
 	el.className = flags if flags
@@ -493,7 +525,11 @@ extend class SVGSVGElement
 				innerHTML = value.content
 		return
 
-export def createSVGElement name, parent, flags, text, ctx
+export def createSVGElement name, parent, flags, text, place
+	return claim.element(name,parent,flags,text,place,yes) if claim.depth
+	makeSVGElement(name,parent,flags,text)
+
+def makeSVGElement name, parent, flags, text
 	let el = document.createElementNS("http://www.w3.org/2000/svg",name)
 
 	if flags
@@ -509,6 +545,10 @@ export def createSVGElement name, parent, flags, text, ctx
 
 export def createComment text
 	document.createComment(text)
+
+# Only the server writes slot start markers.
+export def createSlotStart slot
+	null
 
 export def createTextNode text
 	document.createTextNode(text)
@@ -556,7 +596,11 @@ def getCustomDescriptors el, klass
 	return props
 
 # Registry
-export def createComponent name, parent, flags, text, ctx
+export def createComponent name, parent, flags, text, place
+	return claim.component(name,parent,flags,text,place) if claim.depth
+	makeComponent(name,parent,flags,text)
+
+def makeComponent name, parent, flags, text
 	# the component could have a different web-components name?
 	let el
 
@@ -600,8 +644,23 @@ export def createComponent name, parent, flags, text, ctx
 		el.flag$(flags or '')
 	return el
 
-export def createDynamic value, parent, flags, text
+# The parts of this module that the claim functions of `imba/adopt` use: they
+# make the nodes that the server HTML does not have, and find the server
+# element of a component.
+Object.assign(claimDOM,{
+	element: makeElement
+	svg: makeSVGElement
+	component: makeComponent
+	constructors: CustomTagConstructors
+	names: CustomTagToElementNames
+	builtins: supportsCustomizedBuiltInElements
+})
+
+export def createDynamic value, parent, flags, text, place
 	if value == null or value == undefined
+		if claim.depth
+			let node = claim.place(parent or place,null)
+			return node if node
 		return createComment('')
 	elif value isa Node
 		# check if node already exists somewhere else in dom
@@ -609,7 +668,7 @@ export def createDynamic value, parent, flags, text
 	elif value.#isRichElement
 		return value
 	else
-		return createComponent(value,parent,flags,text)
+		return createComponent(value,parent,flags,text,place)
 
 export def getTagType name, klass
 	# TODO follow same structure as ssr TYPES

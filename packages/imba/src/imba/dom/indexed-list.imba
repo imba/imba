@@ -1,6 +1,7 @@
 # imba$stdlib=1
 import {createComment} from './core'
 import {Fragment} from './fragment'
+import {claim} from './claim-state'
 
 class IndexedTagFragment < Fragment
 
@@ -13,7 +14,10 @@ class IndexedTagFragment < Fragment
 		#domFlags = f
 		##parent = parent
 
-		unless f & $TAG_LAST_CHILD$
+		if claim.depth and parent and parent.#claimHolder
+			# under adoption: #afterVisit takes the end comment after the items
+			#claimFirst = yes
+		elif !(f & $TAG_LAST_CHILD$)
 			#end = createComment('list')
 			# #end.node = self
 
@@ -27,7 +31,17 @@ class IndexedTagFragment < Fragment
 		return false if length == 0
 		return true
 
+	get #claimHolder
+		##parent..#claimHolder
+
 	def #afterVisit len
+		if #claimFirst
+			#claimFirst = no
+			if claim.endList(self,len,'list')
+				self.length = len
+				return
+			#end = createComment('list') unless #domFlags & $TAG_LAST_CHILD$
+
 		let from = self.length
 		self.length = len
 

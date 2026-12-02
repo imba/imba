@@ -88,6 +88,8 @@ Defining and using custom style units.
 
 ## Assets [doc=docs/assets] [href=/docs/assets]
 
+## Server Rendering [doc=docs/server-rendering] [href=/docs/server-rendering]
+
 ## CLI [doc=docs/cli] [href=/cli]
 
 ## Deployment [doc=guides/deployment] [href=/guides/deployment]

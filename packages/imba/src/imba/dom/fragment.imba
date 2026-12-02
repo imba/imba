@@ -1,5 +1,6 @@
 # imba$stdlib=1
-import {Text,createComment,createTextNode,Comment,Node} from './core'
+import {Text,createComment,createTextNode,createSlotStart,Comment,Node} from './core'
+import {claim} from './claim-state'
 import {RenderContext,createRenderContext} from './context'
 import {Flags} from './flags'
 
@@ -49,13 +50,29 @@ class VirtualFragment < Fragment
 		parentNode = null
 		#domFlags = flags
 		childNodes = []
-		#end = createComment('slot')
+		# under adoption the end comment is taken from the server
+		#end = claim.depth ? null : createComment('slot')
 
 		if parent
+			claim.fragment(self,parent) if claim.depth
 			parent.#appendChild(self)
 
 	get #parent
 		##parent or parentNode or ##up
+
+	# A slot under adoption has its own cursor (from its start marker). Other
+	# fragments take their children from the cursor of the node they are in.
+	get #claimHolder
+		if #isSlot
+			return ##claimAt === undefined ? null : self
+		(##up or ##parent)..#claimHolder
+
+	get #claimParent
+		#claimStart..parentNode
+
+	# Places this fragment at the cursor of `holder` during an adoption render.
+	def #claimPlaceIn holder
+		claim.placeFragment(self,holder)
 
 	set textContent text
 		#textContent = text
@@ -123,6 +140,13 @@ class VirtualFragment < Fragment
 		return newnode
 
 	def #insertInto parent, before
+		if claim.depth and !#end and parent.##claimAt !== undefined
+			if #claimEndPending
+				parentNode = parent
+				return self
+			return #claimPlaceIn(parent)
+
+		#end ||= createComment('slot')
 		let prev = parentNode
 
 		if parentNode =? parent
@@ -130,6 +154,8 @@ class VirtualFragment < Fragment
 			# what if before is a fragment etc?
 			if #end
 				before = #end.#insertInto(parent,before)
+			if $node$ and #slotName
+				(#claimStart ||= createSlotStart(self))..#insertInto(parent,before)
 			# before = #end
 			for item in childNodes
 				item.#insertInto(parent,before)
@@ -162,11 +188,17 @@ class VirtualFragment < Fragment
 		for item in childNodes
 			# log '#removeFrom',item,parent
 			item.#removeFrom(parent)
+		#claimStart.#removeFrom(parent) if $node$ and #claimStart and #claimStart.parentNode
 		#end.#removeFrom(parent) if #end
 		parentNode = null
 		self
 
 	def #placeChild item, f, prev
+		if claim.depth and prev === undefined and #claimHolder
+			let node = claim.place(self,item)
+			childNodes.push(node)
+			return node
+
 		let par = parentNode
 		let type = typeof item
 
@@ -228,6 +260,7 @@ export def createLiveFragment bitflags, par
 
 export def createSlot bitflags, par
 	const el = new VirtualFragment(bitflags, null)
+	el.#isSlot = yes
 	el.##up = par
 	# el.setup$(bitflags, options)
 	# el.##up = par if par
@@ -266,4 +299,10 @@ extend class Node
 	def #getSlot name, context
 		if (name == '__' and !self.render) or !__slots
 			return self
-		return __slots[name] ||= createSlot(0,self)
+		return __slots[name] ||= #createNamedSlot(name)
+
+	def #createNamedSlot name
+		let slot = createSlot(0,self)
+		slot.#slotName = name
+		claim.slot(self,slot,name) if claim.depth and ##claimAt !== undefined
+		return slot

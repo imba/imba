@@ -17507,6 +17507,25 @@ class Tag extends TagLike {
     return this.option("detached");
   }
 
+  // The node that this detached tag is placed under. A tag in the expression
+  // of a dynamic tag `<(expr)>` is placed where that dynamic tag is placed.
+  // A root tag that is not memoized (`new <div>`) has no place: its cache
+  // is a new object in each call.
+  placeRef() {
+    let p = this.parent();
+    if (p instanceof Tag && p.isDynamicType()) {
+      // A dynamic tag in a tag body, a branch or a loop is placed under the
+      // node of its fragment. The single child of a `<slot>` has the variable
+      // of the slot, so its fragment does not give its place.
+      let fragment = p._consumedBy && p.fragment();
+      return fragment && fragment.tvar() != p.tvar()
+        ? fragment.tvar()
+        : p.placeRef();
+    }
+    if (!p && !this.isMemoized()) return null;
+    return this.parentRef();
+  }
+
   hasDynamicParts() {
     if (
       this._dynamics.length == 0 &&
@@ -17864,7 +17883,6 @@ class Tag extends TagLike {
       fragment && !this.option("detached") ? fragment.tvar() : "null",
       this._className || "null",
       "null",
-      this._styleName ? this._styleName.c() : "null",
     ];
 
     // if @asset
@@ -17927,6 +17945,26 @@ class Tag extends TagLike {
       params[1] = "null";
     }
 
+    // A tag that is created detached (an `if` branch, a keyed list item, a
+    // tag that a method returns) also gets the node it is placed under, as
+    // the fifth argument. The runtime uses it to adopt the server node at
+    // that place.
+    let place = null;
+    if (
+      params[1] == "null" &&
+      !isSelf &&
+      !isFragment &&
+      !isSlot &&
+      !this.option("slotted")
+    ) {
+      if (!this._consumedBy) {
+        if (isReactive) place = this.placeRef();
+      } else if (fragment && this.option("detached")) {
+        place = fragment.tvar();
+      }
+      if (place && !this.option("reference")) params[4] = place;
+    }
+
     var ctor = M(
       "" + this.create_() + "(" + params.join(",") + ")",
       tagType,
@@ -17941,20 +17979,42 @@ class Tag extends TagLike {
       this.set({ ctor: ctor });
       // ctor = OP('=',OP('.',scope__.context,option(:reference)),LIT(ctor)).c()
       ctor = OP(".", this.scope__().context(), this.option("reference")).c();
-      ctor =
-        "(" +
-        this.tvar() +
-        "=" +
-        ctor +
-        "," +
-        this.tvar() +
-        "[" +
-        this.gsym("##up") +
-        "]=" +
-        par +
-        "," +
-        this.tvar() +
-        ")";
+      // getReference returns the element of the getter and sets `par` as its
+      // parent in the render tree. A detached reference element also gives
+      // the node that it is placed under. Adoption of server HTML takes the
+      // server element at that place.
+      place = par != "null" ? par : place;
+      if (place && !STACK.tsc()) {
+        let args = [
+          this.scope__().context().c(),
+          "'" + helpers.toValidIdentifier(this.option("reference").c()) + "'",
+          par,
+        ];
+        if (par == "null") args.push(place);
+        ctor =
+          "(" +
+          this.tvar() +
+          "=" +
+          this.runtime().getReference +
+          "(" +
+          args.join(",") +
+          "))";
+      } else {
+        ctor =
+          "(" +
+          this.tvar() +
+          "=" +
+          ctor +
+          "," +
+          this.tvar() +
+          "[" +
+          this.gsym("##up") +
+          "]=" +
+          par +
+          "," +
+          this.tvar() +
+          ")";
+      }
 
       let decl = this.option("tagdeclbody");
 

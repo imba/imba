@@ -7,6 +7,49 @@ import {scheduler} from '../scheduler'
 
 import {renderer} from './context'
 import {emit} from '../utils'
+import {claim} from './claim-state'
+
+# A page whose root element has `data-imba-adopt` keeps its server components
+# as they are until `adopt` takes them.
+let adoptPage = null
+def isAdoptPage
+	if adoptPage === null
+		adoptPage = !!global.document..documentElement..hasAttribute('data-imba-adopt')
+	adoptPage
+
+# The events whose target a development build checks: the handlers of a
+# server component do not run before an `adopt` call takes the component.
+const SERVER_EVENTS = ['click','keydown','input']
+let serverWatch = no
+let gateWarned = no
+
+# Development builds only: checks the target of each event in `SERVER_EVENTS`
+# with `checkServerEvent`, while the page has server components.
+def watchServerEvents
+	return if serverWatch
+	serverWatch = yes
+	for type in SERVER_EVENTS
+		global.window.addEventListener(type,checkServerEvent,{capture: yes, passive: yes})
+	return
+
+# Warns one time when the target of the event `e` is in a server component
+# that no `adopt` call took, and no adoption waits.
+def checkServerEvent e
+	let t = e.target
+	let el = t and t.closest ? t.closest('._ssr_') : null
+	return if !el or claim.deferred..length
+	for type in SERVER_EVENTS
+		global.window.removeEventListener(type,checkServerEvent,{capture: yes})
+	console.warn("Imba: a {e.type} event reached the server component <{el.localName}>, which no adopt call took. Its event handlers do not run before adopt of imba/adopt takes it.",el)
+	return
+
+# Development builds only: warns one time when the hydrator renders the server
+# component `item` again on a page that loads `imba/adopt`.
+def warnNoGate item
+	return if gateWarned or !claim.commit or !item.classList.contains('_ssr_')
+	gateWarned = yes
+	console.warn("Imba: the server component <{item.localName}> renders again and loses its server content, because the <html> element has no data-imba-adopt attribute. Add the attribute to the server HTML, so that adopt of imba/adopt takes the server components.",item)
+	return
 
 export const hydrator = new class
 	items = []
@@ -18,7 +61,8 @@ export const hydrator = new class
 		let item = null
 
 		while item = items.shift!
-			continue if !item.parentNode or item.hydrated?
+			continue if !item.isConnected or item.hydrated?
+			warnNoGate(item) if $dev$
 			# Mark as inited to stop connectedCallback from early exit
 			let prev = current
 			current = item
@@ -31,6 +75,9 @@ export const hydrator = new class
 		return
 
 	def queue item
+		if isAdoptPage! and item.classList.contains('_ssr_')
+			watchServerEvents! if $dev$
+			return
 		# let len = items.push(item)
 		let len = items.length
 		let idx = 0
@@ -165,6 +212,9 @@ export class Component < HTMLElement
 		unless render?
 			__F |= $EL_UNRENDERED$
 			return self
+		if !(__F & $EL_RENDERED$) and ##claimAt !== undefined
+			# first render of an adopted component
+			return claim.commit(self)
 		__F |= $EL_RENDERING$
 		render && render()
 		rendered() if $web$
@@ -257,11 +307,18 @@ export class Component < HTMLElement
 		self
 
 	def #afterVisit
+		# During an adoption, the first render of a component can wait for a later
+		# task. A suspended component renders at `unsuspend` and does not wait.
+		if claim.depth and ##claimAt !== undefined and !(__F & ($EL_RENDERED$ | $EL_SUSPENDED$)) and claim.defer(self)
+			return
 		visit()
 		##visitContext = null if ##visitContext
 
 	# can override if the element itself wants ot deal with this
 	def #insertInto parent, before = null
+		if claim.depth
+			return self if claim.insert(self,parent)
+			before ||= claim.before(parent)
 		if mounted? and parent.moveBefore and true
 			parent.moveBefore(self,before)
 		else
@@ -274,6 +331,9 @@ export class Component < HTMLElement
 
 	def #insertIntoDeopt parent, before
 		# log '#insertIntoDeopt',parent,before
+		if claim.depth
+			return self if claim.insert(#domNode or self,parent)
+			before ||= claim.before(parent)
 		if mounted? and parent.moveBefore and true
 			parent.moveBefore(#domNode or self,before)
 		else
@@ -314,6 +374,11 @@ export class Component < HTMLElement
 		let flags = __F
 		let inited = flags & $EL_INITED$
 		let awakened = flags & $EL_AWAKENED$
+
+		if claim.depth and inited and !(flags & ($EL_MOUNTING$ | $EL_MOUNTED$ | $EL_MOVING$))
+			# inserted during an adoption render: mounts when the adoption ends
+			claim.mounts.push(self)
+			return
 
 		if flags & $EL_MOVING$
 			__F = flags & (~$EL_MOVING$)
@@ -360,7 +425,11 @@ export class Component < HTMLElement
 	def disconnectedCallback
 		if __F & $EL_MOVING$
 			return
-		
+
+		# A component that did not mount does not unmount, for example a server
+		# element that an adoption removes before its init.
+		return unless __F & ($EL_MOUNTED$ | $EL_MOUNTING$)
+
 		# expensive-ish?
 		if renderer.moving.size
 			for el of renderer.moving

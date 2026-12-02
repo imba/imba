@@ -1,6 +1,7 @@
 # imba$stdlib=1
 import {createComment} from './core'
 import {Fragment} from './fragment'
+import {claim} from './claim-state'
 import {RenderContext} from './context'
 
 class KeyedTagFragment < Fragment
@@ -18,7 +19,10 @@ class KeyedTagFragment < Fragment
 		array = childNodes
 		self.$ = new RenderContext(self,Symbol!)
 
-		if !(f & $TAG_LAST_CHILD$)
+		if claim.depth and parent and parent.#claimHolder
+			# under adoption: #afterVisit takes the end comment after the items
+			#claimFirst = yes
+		elif !(f & $TAG_LAST_CHILD$)
 			#end = createComment('map')
 
 		if parent
@@ -37,6 +41,8 @@ class KeyedTagFragment < Fragment
 		unless #domFlags & $TAG_INITED$
 
 			self.array.push(item)
+			if #claimFirst and item.#claimPlaceIn and !item.#end
+				claim.endItem(self,item)
 			self.#appendChild(item)
 			return
 
@@ -127,9 +133,16 @@ class KeyedTagFragment < Fragment
 		# parent.#removeChild(#start) if #start
 		parentNode = null
 
+	get #claimHolder
+		##parent..#claimHolder
+
 	def #afterVisit index
 		unless #domFlags & $TAG_INITED$
 			#domFlags |= $TAG_INITED$
+			if #claimFirst
+				#claimFirst = no
+				if !claim.endList(self,self.array.length,'map') and !(#domFlags & $TAG_LAST_CHILD$)
+					#end = createComment('map')
 			# what if parent was not even set yet?
 			return
 
