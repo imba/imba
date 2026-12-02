@@ -159,6 +159,11 @@ def styleText el
 # These functions get a valid attribute name in the case that the element
 # stores. The attribute names of the IDL properties are such names.
 
+# Gives yes for the attributes that change the selection of a select (see
+# #attributeChanged).
+def changesSelection name
+	name == 'selected' or name == 'multiple' or name == 'size'
+
 # Stores the attribute `name` of the element `el`. The class names hold the
 # `class` attribute. The text of the `style` attribute replaces the
 # declarations of `style`, as in the browser.
@@ -169,7 +174,12 @@ def storeAttribute el, name, value
 	el.##style.#clear! if name == 'style' and el.##style
 	# With no prototype, a name such as `__proto__` is an own key as any other.
 	el.attributes = Object.create(null) if el.attributes === NO_ATTRIBUTES
-	el.attributes[name] = value
+	if changesSelection(name)
+		let old = HAS_OWN.call(el.attributes,name) ? el.attributes[name] : null
+		el.attributes[name] = value
+		el.#attributeChanged(name,old)
+	else
+		el.attributes[name] = value
 	return
 
 # Removes the attribute `name` of the element `el`.
@@ -178,7 +188,10 @@ def deleteAttribute el, name
 		setClassText(el,'')
 		return
 	el.##style.#clear! if name == 'style' and el.##style
-	delete el.attributes[name] unless el.attributes === NO_ATTRIBUTES
+	return unless HAS_OWN.call(el.attributes,name)
+	let old = el.attributes[name]
+	delete el.attributes[name]
+	el.#attributeChanged(name,old) if changesSelection(name)
 	return
 
 # Gives the value of the attribute `name` of the element `el`, or null. The
@@ -650,6 +663,9 @@ export class HTMLWriter
 	deferred = null
 	stop = null
 	frames = null
+	# The options that have the `selected` attribute in the HTML, by select
+	# element (see writtenSelection).
+	selections = null
 
 # The server render slice that runs now (renderStream). During a slice,
 # Component#commit leaves a component unrendered when the slice is past its
@@ -708,22 +724,219 @@ def checkHierarchy parent, node
 # Removes the children of the fragment `frag` and returns them in order.
 def takeChildren frag
 	let nodes = frag.childNodes.slice(0)
+	let options = 0
 	frag.childNodes.length = 0
 	for node in nodes
 		node.parentNode = null
+		options += node.#optionCount or 0
+	addOptionCount(frag,-options) if options
 	return nodes
 
 # Gives the text of the descendants of `el`, as `textContent` in the browser.
-def descendantText el
+# With `noScripts`, the text in script elements is not in it.
+def descendantText el, noScripts = no
 	let text = ''
 	for node in el.childNodes
 		if node isa Text
 			text += String(node.textContent ?? '')
 		elif node isa Element
-			text += descendantText(node)
+			text += descendantText(node,noScripts) unless noScripts and node.localName == 'script'
 		elif node != null and typeof node != 'object'
 			text += String(node)
 	return text
+
+# Replaces each run of ASCII whitespace with one space, and removes the
+# spaces at the start and the end.
+def stripAndCollapse text
+	text.replace(/[\t\n\f\r\x20]+/g,' ').replace(/^\x20|\x20$/g,'')
+
+# Select elements and their options. The server DOM keeps the selectedness of
+# each option, and runs the rules of the browser when the options change. The
+# HTML that the server writes has the `selected` attributes that give the same
+# selection when the browser parses the HTML (see writtenSelection).
+
+# Calls `fn` with each option of the list of options in `node`, in tree order,
+# and stops when `fn` gives yes. Gives the option where it stopped, or null.
+# As in Chromium, the list has the options in the select, except the options
+# in an option, a datalist, another select, or an optgroup in an optgroup.
+# `grouped` is yes in an optgroup.
+def eachOption node, fn, grouped = no
+	for child in node.childNodes
+		continue unless child isa HTMLElement
+		let name = child.localName
+		if name == 'option'
+			return child if fn(child)
+		elif name == 'optgroup' ? !grouped : (name != 'datalist' and name != 'select')
+			let found = eachOption(child,fn,grouped or name == 'optgroup')
+			return found if found
+	return null
+
+def listOptions select
+	let options = []
+	eachOption(select) do(option)
+		options.push(option)
+		return no
+	return options
+
+# Gives the select element that has `option` in its list of options, or null.
+def ownerSelect option
+	let groups = 0
+	let node = option.parentNode
+	while node isa HTMLElement
+		let name = node.localName
+		return (groups < 2 ? node : null) if name == 'select'
+		return null if name == 'option' or name == 'datalist'
+		groups++ if name == 'optgroup'
+		node = node.parentNode
+	return null
+
+# Gives the select element whose list of options can change when the children
+# of `node` change, or null.
+def selectAround node
+	while node isa HTMLElement
+		let name = node.localName
+		return node if name == 'select'
+		return null if name == 'option' or name == 'datalist'
+		node = node.parentNode
+	return null
+
+# Adds `count` to the option count of `node` and of each ancestor of `node`.
+# The option count of a node is the number of option elements in its subtree,
+# the node included. Thus a change of children runs the rules of a select only
+# when it moves options.
+def addOptionCount node, count
+	while node
+		node.#optionCount = (node.#optionCount or 0) + count
+		node = node.parentNode
+	return
+
+# Gives the number of the `size` attribute text `value`, or 0.
+def displaySize value
+	let size = parseInt(value,10)
+	size > 0 ? size : 0
+
+# Gives yes if the select shows one option at a time: it has no `multiple`
+# attribute, and its `size` attribute gives no number above 1.
+def showsOneOption select
+	!select.hasAttribute('multiple') and displaySize(select.getAttribute('size')) <= 1
+
+# Gives yes if `option`, an option in the list of options of a select, is
+# disabled. As in Chromium, the closest optgroup above the option disables it.
+def optionDisabled option
+	return yes if option.hasAttribute('disabled')
+	let node = option.parentNode
+	while node isa HTMLElement
+		let name = node.localName
+		return node.hasAttribute('disabled') if name == 'optgroup'
+		return no if name == 'select'
+		node = node.parentNode
+	return no
+
+def deselectOthers select, option
+	for item in listOptions(select)
+		item.#selectedness = no unless item === option
+	return
+
+# Runs the selectedness setting algorithm of HTML. A select without `multiple`
+# has one selected option at most. When it has none and the select shows one
+# option, the first option that is not disabled becomes selected.
+def resetSelection select
+	return if !showsOneOption(select) or eachOption(select,do(option) option.#selectedness)
+	let option = eachOption(select,do(option) !optionDisabled(option))
+	option.#selectedness = yes if option
+	return
+
+# Runs after `child`, a node with options in its subtree, was inserted into
+# `parent`. Updates the option counts, then runs the rules of the browser. In a
+# select without `multiple`, an inserted option that is selected becomes the
+# only selected option. Then the select runs the selectedness setting algorithm.
+def optionsInserted parent, child
+	addOptionCount(parent,child.#optionCount)
+	let select = selectAround(parent)
+	return unless select and !select.hasAttribute('multiple')
+	if child isa HTMLOptionElement and !child.#selectedness
+		# An option that is not selected changes nothing when an option is selected.
+		return if eachOption(select,do(option) option.#selectedness)
+	else
+		# Of the inserted options, the last selected option stays selected.
+		let last = null
+		for option in listOptions(select) when option.#selectedness and child.contains(option)
+			last = option
+		deselectOthers(select,last) if last
+	resetSelection(select)
+	return
+
+# Runs after nodes with `count` options in their subtrees were removed from
+# `parent`. Updates the option counts, then runs the selectedness setting
+# algorithm.
+def optionsRemoved parent, count
+	addOptionCount(parent,-count)
+	let select = selectAround(parent)
+	resetSelection(select) if select
+	return
+
+# Runs the rules of the browser when the `selected` attribute of `option` is
+# added (`added` is yes) or removed. The attribute sets the selectedness of an
+# option until code sets the selectedness. As in Chromium, nothing changes when
+# the selectedness of the option stays the same.
+def selectedAttributeChanged option, added
+	return if option.#dirtiness or !!option.#selectedness == added
+	option.#selectedness = added
+	let select = ownerSelect(option)
+	return unless select
+	if !added
+		resetSelection(select)
+	elif !select.hasAttribute('multiple')
+		deselectOthers(select,option)
+	return
+
+# Gives the option that the HTML parser selects in `select`, which has no
+# `multiple` attribute: the last option with the `selected` attribute, else the
+# first option that is not disabled if the select shows one option.
+def parsedSelection select, options, marked
+	return marked[marked.length - 1] if marked.length
+	return null unless showsOneOption(select)
+	for option in options
+		return option unless optionDisabled(option)
+	return null
+
+# Gives the options of `select` that have the `selected` attribute in the HTML,
+# so that the HTML parser selects the options that are selected now. An option
+# keeps its attribute if the parser then gives the same selection.
+def writtenSelection select, out
+	let cache = out.selections ||= new Map
+	let written = cache.get(select)
+	return written if written
+	let options = listOptions(select)
+	let marked = options.filter(do(option) readAttribute(option,'selected') != null)
+	let selected = options.filter(do(option) option.#selectedness)
+	if select.hasAttribute('multiple')
+		written = selected
+	else
+		let chosen = selected[0] or null
+		if parsedSelection(select,options,marked) === chosen
+			written = marked
+		elif chosen
+			# The parser selects the last option with the attribute.
+			let index = options.indexOf(chosen)
+			written = marked.filter(do(option) options.indexOf(option) < index).concat(chosen)
+		else
+			written = []
+	written = new Set(written)
+	cache.set(select,written)
+	return written
+
+# Appends the attributes of `el` to `out.html`, except the attribute `skip`.
+# The id and the style come from #writeElement when `idattr` and `style` are set.
+def writeAttributes el, out, idattr, style, skip
+	let attrs = el.attributes
+	return if attrs === NO_ATTRIBUTES
+	for own key,value of attrs
+		continue if key == 'id' and idattr
+		continue if key == 'style' and style
+		continue if key === skip
+		out.html += ' ' + key + '="' + escapeAttributeValue(value) + '"'
+	return
 
 export class Node
 
@@ -1251,6 +1464,7 @@ export class Element < Node
 		child.parentNode.removeChild(child) if child.parentNode
 		self.childNodes.push(child)
 		child.parentNode = self
+		optionsInserted(self,child) if child.#optionCount
 		return child
 
 	def removeChild child
@@ -1258,6 +1472,7 @@ export class Element < Node
 		if idx >= 0
 			self.childNodes.splice(idx, 1)
 			child.parentNode = null
+			optionsRemoved(self,child.#optionCount) if child.#optionCount
 		return child
 
 	def replaceChild newChild, oldChild
@@ -1275,6 +1490,8 @@ export class Element < Node
 			childNodes.splice(idx,1,newChild)
 			newChild.parentNode = self
 			oldChild.parentNode = null
+			optionsRemoved(self,oldChild.#optionCount) if oldChild.#optionCount
+			optionsInserted(self,newChild) if newChild.#optionCount
 		return oldChild
 
 	def insertBefore node, before
@@ -1292,6 +1509,7 @@ export class Element < Node
 		else
 			self.childNodes.push(node)
 		node.parentNode = self
+		optionsInserted(self,node) if node.#optionCount
 		return node
 
 	# Stores the value as a string, as the browser does: `null` gives the text "null".
@@ -1352,10 +1570,14 @@ export class Element < Node
 	# Removes the children and the HTML that innerHTML set.
 	def #clearChildren
 		let nodes = self.childNodes
+		let options = 0
 		for node in nodes
-			node.parentNode = null if node and typeof node == 'object'
+			if node and typeof node == 'object'
+				node.parentNode = null
+				options += node.#optionCount or 0
 		nodes.length = 0
 		#innerHTML = null if #innerHTML
+		optionsRemoved(self,options) if options
 
 	# The text of the descendants. The text of the HTML that innerHTML set is not in it.
 	get textContent
@@ -1403,6 +1625,16 @@ export class Element < Node
 
 	def #writeHTML out, parentName
 		self.#writeElement(out)
+
+	# Appends the attributes to `out.html`. #writeElement writes the id when
+	# `idattr` is set, and the style when `style` is set.
+	def #writeAttributes out, idattr, style
+		writeAttributes(self,out,idattr,style,null)
+
+	# Runs after a change of an attribute for which changesSelection gives yes.
+	# `old` is the value before the change, or null.
+	def #attributeChanged name, old
+		return
 
 	# Appends the HTML of the children to `out.html`. The HTML that innerHTML
 	# set comes first, then the nodes that were added after it. `name` is the
@@ -1459,11 +1691,7 @@ export class Element < Node
 
 		let attrs = self.attributes
 		let style = ##style
-		if attrs !== NO_ATTRIBUTES
-			for own key,value of attrs
-				continue if key == 'id' and idattr
-				continue if key == 'style' and style
-				out.html += ' ' + key + '="' + escapeAttributeValue(value) + '"'
+		self.#writeAttributes(out,idattr,style)
 
 		if style
 			let rules = styleText(self)
@@ -1740,6 +1968,57 @@ export class HTMLHtmlElement < HTMLElement
 
 export class HTMLSelectElement < HTMLElement
 
+	get type
+		self.hasAttribute('multiple') ? 'select-multiple' : 'select-one'
+
+	# As in Chromium, a change of `multiple` keeps the first selected option, and
+	# a change of the display size runs the selectedness setting algorithm.
+	def #attributeChanged name, old
+		if name == 'multiple'
+			return if (old != null) == self.hasAttribute('multiple')
+			let first = eachOption(self,do(option) option.#selectedness)
+			first ? deselectOthers(self,first) : resetSelection(self)
+		elif name == 'size'
+			resetSelection(self) if displaySize(old) != displaySize(self.getAttribute('size'))
+		return
+
+	# Gives an array. The browser gives a live HTMLOptionsCollection.
+	get options
+		listOptions(self)
+
+	get length
+		listOptions(self).length
+
+	# Gives an array. The browser gives a live HTMLCollection.
+	get selectedOptions
+		listOptions(self).filter(do(option) option.#selectedness)
+
+	get selectedIndex
+		for option,i in listOptions(self)
+			return i if option.#selectedness
+		return -1
+
+	set selectedIndex value
+		let index = value | 0
+		for option,i in listOptions(self)
+			option.#selectedness = i == index
+			option.#dirtiness = yes if i == index
+		return
+
+	get value
+		let option = eachOption(self,do(option) option.#selectedness)
+		option ? option.value : ''
+
+	# Selects the first option with the value, and deselects the other options.
+	set value value
+		let text = String(value)
+		let found = null
+		for option in listOptions(self)
+			found = option if !found and option.value == text
+			option.#selectedness = option === found
+		found.#dirtiness = yes if found
+		return
+
 # The input types whose value attribute holds the value (the value modes
 # "default" and "default/on" of HTML), with the value when the attribute is absent.
 const VALUE_IN_ATTRIBUTE = new Map([
@@ -1763,7 +2042,75 @@ export class HTMLInputElement < HTMLElement
 
 export class HTMLTextAreaElement < HTMLElement
 export class HTMLButtonElement < HTMLElement
+
 export class HTMLOptionElement < HTMLElement
+
+	def constructor name
+		super(name)
+		# The option count of an option includes the option.
+		#optionCount = 1
+
+	get selected
+		!!#selectedness
+
+	# As in Chromium, an option in a select does not change when its selectedness
+	# stays the same.
+	set selected value
+		let selected = !!value
+		let select = ownerSelect(self)
+		return if select and selected == !!#selectedness
+		#dirtiness = yes
+		#selectedness = selected
+		if !select or select.hasAttribute('multiple')
+			return
+		elif selected
+			deselectOthers(select,self)
+		else
+			resetSelection(select)
+
+	def #attributeChanged name, old
+		return unless name == 'selected'
+		let added = readAttribute(self,name) != null
+		selectedAttributeChanged(self,added) if added != (old != null)
+		return
+
+	# The `value` attribute, else the text.
+	get value
+		readAttribute(self,'value') ?? self.text
+
+	set value value
+		storeAttribute(self,'value',String(value))
+
+	# The text without the text of script elements, with each run of ASCII
+	# whitespace as one space and no space at the start or the end.
+	get text
+		stripAndCollapse(descendantText(self,yes))
+
+	set text value
+		self.textContent = String(value)
+
+	# The `label` attribute, else the text.
+	get label
+		readAttribute(self,'label') ?? self.text
+
+	set label value
+		storeAttribute(self,'label',String(value))
+
+	get index
+		let select = ownerSelect(self)
+		select ? listOptions(select).indexOf(self) : 0
+
+	# The HTML parser selects the options by their `selected` attribute, so the
+	# HTML has the attribute on the options that are selected now.
+	def #writeAttributes out, idattr, style
+		let select = ownerSelect(self)
+		let want = select ? writtenSelection(select,out).has(self) : !!#selectedness
+		if want == (readAttribute(self,'selected') != null)
+			writeAttributes(self,out,idattr,style,null)
+		else
+			writeAttributes(self,out,idattr,style,'selected')
+			out.html += ' selected=""' if want
+		return
 
 export class HTMLScriptElement < HTMLElement
 
