@@ -43,10 +43,14 @@ function renderedClass(dir) {
 	return match[1]
 }
 
-// Returns the class that the browser bundle gives to the elements of app-card.
+// Returns the class of the .title rule in the CSS file of the browser bundle.
 function browserClass(dir) {
-	const match = fs.readFileSync(path.join(dir, 'out', 'main.js'), 'utf8').match(/cssns:"([a-z]+_[a-z]+)"/)
-	assert.ok(match, 'no cssns in the browser bundle')
+	const out = path.join(dir, 'out')
+	const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'))
+	const css = Object.keys(manifest).find((name) => name.endsWith('.css'))
+	assert.ok(css, 'no CSS file in the browser bundle')
+	const match = fs.readFileSync(path.join(out, css), 'utf8').match(/\.([a-z]+_[a-z]+)\.title/)
+	assert.ok(match, 'no .title rule in the CSS of the browser bundle')
 	return match[1]
 }
 
@@ -63,7 +67,7 @@ function test(name, fn) {
 }
 
 const browser = project('browser', '1.0.0')
-build(browser)
+build(browser, '--web')
 const render = project('render', '1.0.0')
 build(render, '--platform', 'nodeweb')
 
@@ -74,9 +78,9 @@ test('a render bundle and a browser bundle from two processes in two folders hav
 test('a new version of the package gives new class names, also with the cache of the old version', () => {
 	const before = browserClass(browser)
 	fs.writeFileSync(path.join(browser, 'package.json'), JSON.stringify({ name: 'ids-app', version: '2.0.0' }))
-	build(browser)
+	build(browser, '--web')
 	const fresh = project('fresh', '2.0.0')
-	build(fresh)
+	build(fresh, '--web')
 	assert.notStrictEqual(browserClass(browser), before)
 	assert.strictEqual(browserClass(browser), browserClass(fresh))
 })
