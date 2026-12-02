@@ -253,7 +253,8 @@ export default class Bundle < Component
 		esoptions = {
 			entryPoints: entryPoints
 			bundle: o.bundle === false ? false : true
-			define: o.define
+			# Presets share their define map, and each bundle adds its own values.
+			define: Object.assign({},o.define)
 			platform: nodeish? ? 'node' : 'browser'
 			format: o.format or 'esm'
 			outfile: o.outfile
