@@ -80,8 +80,9 @@ export const CUSTOM_TYPES = {}
 const TYPES = {}
 
 # The element class of each tag name of the schema and of each defined tag,
-# after createElement resolved the name. defineTag removes the entries of the
-# names that it defines. It has no prototype, so that a name such as
+# after createElement resolved the name. createElementNS keeps the classes of
+# SVG elements as `svg_` and the local name. defineTag removes the entries of
+# the names that it defines. It has no prototype, so that a name such as
 # `constructor` finds no member of Object.
 const ELEMENT_CLASSES = Object.create(null)
 
@@ -405,7 +406,12 @@ export class Document
 
 	def createElementNS ns, name
 		if ns == "http://www.w3.org/2000/svg"
-			let typ = getTagType('svg_'+name)
+			let key = 'svg_' + name
+			let typ = ELEMENT_CLASSES[key]
+			unless typ
+				typ = getTagType(key)
+				# As in createElement, the class of an unknown name is not kept.
+				ELEMENT_CLASSES[key] = typ if TYPES[key] or ELEMENTS['svg:' + name]
 			let el = new typ
 			el.#elementName = name
 			return el
