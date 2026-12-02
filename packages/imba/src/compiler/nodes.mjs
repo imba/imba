@@ -15339,6 +15339,31 @@ class TagAttr extends TagPart {
     }
 
     if (STACK.tsc()) {
+      // `class=` and a name of the attribute table on a native element set an
+      // attribute, as in the other targets. An IDL property with the exact
+      // name stays a property, so that its value has the type of the property.
+      let attrval = this._autovalue ? "''" : val;
+      if (
+        this.isClassAttr() &&
+        (this._tag._kind == "element" || this._tag._kind == "component")
+      ) {
+        return "" + tref + ".setAttribute('class',String(" + attrval + "))";
+      }
+      if (
+        !this._ns &&
+        !this._asset &&
+        !this._chain.length &&
+        this._tag._kind == "element" &&
+        !this._tag.isSVG()
+      ) {
+        let dom = domAttribute(this._tag._tagName, this._key);
+        if (dom && dom.attr && dom.idl != this._key) {
+          return (
+            "" + tref + ".setAttribute('" + dom.attr + "',String(" + attrval + "))"
+          );
+        }
+      }
+
       // how do we remove attribute then?
       let path = this.nameIdentifier().c();
       if (
