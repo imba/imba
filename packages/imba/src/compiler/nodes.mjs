@@ -1400,8 +1400,11 @@ class Stack {
     return this.platform() == "worker";
   }
 
+  // A nodeweb build is browser code that runs on the node runtime of Imba
+  // (the server DOM): it gets the code of a node build and the flags of a
+  // browser build.
   isNode() {
-    return this.platform() == "node";
+    return this.platform() == "node" || this.platform() == "nodeweb";
   }
 
   isDev() {
@@ -1431,17 +1434,17 @@ class Stack {
 
     if (key == "WEB" || key == "BROWSER") {
       this._meta.universal = false;
-      return this.isWeb();
+      return this.isWeb() || this.platform() == "nodeweb";
     } else if (key == "NODE") {
       this._meta.universal = false;
-      return this.isNode();
+      return this.platform() == "node";
     } else if (key == "DEV") {
       return this.isDev();
     } else if (key == "PROD") {
       return this.isProd();
     } else if (key == "NODEISH") {
       this._meta.universal = false;
-      return this.isNode() || !!this.tsc();
+      return this.platform() == "node" || !!this.tsc();
     } else if (key == "TSC") {
       return this.tsc();
     } else if (key == "WORKER") {

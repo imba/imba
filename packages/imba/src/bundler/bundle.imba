@@ -61,11 +61,15 @@ export default class Bundle < Component
 
 	get node? do platform == 'node'
 	get nodeworker? do platform == 'nodeworker'
+	# Browser code that runs on node with the server DOM of Imba.
+	get nodeweb? do platform == 'nodeweb'
 	get webworker? do platform == 'webworker'
 	get worker? do webworker? or nodeworker?
-	get nodeish? do node? or nodeworker?
+	get nodeish? do node? or nodeworker? or nodeweb?
 	get web? do !nodeish?
 	get webish? do web? or webworker?
+	# The env values of the bundle follow the web rule: no secrets.
+	get webenv? do webish? or nodeweb?
 
 	get esm? do !o.format or o.format == 'esm'
 	get cjs? do o.format == 'cjs'
@@ -249,7 +253,8 @@ export default class Bundle < Component
 		esoptions = {
 			entryPoints: entryPoints
 			bundle: o.bundle === false ? false : true
-			define: o.define
+			# Presets share their define map, and each bundle adds its own values.
+			define: Object.assign({},o.define)
 			platform: nodeish? ? 'node' : 'browser'
 			format: o.format or 'esm'
 			outfile: o.outfile
@@ -353,6 +358,7 @@ export default class Bundle < Component
 				serviceworker: ['.serviceworker.imba','.webworker.imba','.worker.imba']
 				sharedworker: ['.sharedworker.imba','.webworker.imba','.worker.imba']
 				nodeworker: ['.nodeworker.imba','.worker.imba','.node.imba']
+				nodeweb: ['.nodeweb.imba','.web.imba','.node.imba']
 				worker: ['.imba.web-pkg.js','.worker.imba']
 				node: ['.node.imba']
 				browser: ['.web.imba']
@@ -375,12 +381,14 @@ export default class Bundle < Component
 		# esbuild rejects undefined define values, so fall back to the literal undefined
 		defines["process.env.IMBA_GIT_HASH"] = githash or 'undefined'
 
-		if !nodeish?
+		if webenv?
 			let env = o.env or (production? ? 'production' : 'development')
+			defines["process.env.NODE_ENV"]="'{env}'"
+
+		if !nodeish?
 			defines["global"]="globalThis"
 			defines["process.platform"]="'web'"
 			defines["process.browser"]="true"
-			defines["process.env.NODE_ENV"]="'{env}'"
 			
 
 			# FIXME Buffer is no longer tree-shaken if not used
@@ -396,16 +404,17 @@ export default class Bundle < Component
 		defines["globalThis.IMBA_ENV_PROD"] ||= String(production?)
 		defines["globalThis.IMBA_ENV_DEBUG"] ||= String(!production? and run?)
 
-		if nodeish? and main? and esm?
-			# backwards compatibility with other things?
-			# only if there is no other require already imported this is a bit risky
+		if nodeish? and esm? and (main? or nodeweb?)
+			# Bundled CommonJS code calls `require`, and ES modules have none. A
+			# nodeweb bundle bundles its packages, so it gets one also when another
+			# bundle imports it.
 			esoptions.banner.js += '\nimport { createRequire as $require$ } from "module"; let require = $require$(import.meta.url);'
 
 		if program.dotvars
 			# In this initial implementation we are all vars from env file directly into the build script
 			for own name,value of program.dotvars
 				value = JSON.stringify(value)
-				if webish? and name.match(/(^|_|api|access_?)(private|key|secret|password|token)/i)
+				if webenv? and name.match(/(^|_|api|access_?)(private|key|secret|password|token)/i)
 					if !name.match(/\b(public)\b/i) and !name.match(/(_|^)(public)(_|$)/i)
 						log.ts `process.env.{name} will not be included in web builds - include PUBLIC in the name to allow`,name.match(/public/i)
 						value = 'undefined'
@@ -415,7 +424,7 @@ export default class Bundle < Component
 			esoptions.banner.js += `globalThis.IMBA_HMR = true;` if hmr?
 			esoptions.banner.js += `globalThis.IMBA_RUN = true;` if run?
 
-		if webish?
+		if webenv?
 			# process.env should return an empty object when compiled to web
 			defines["process.env"] = '{}'
 
@@ -485,6 +494,12 @@ export default class Bundle < Component
 		let externs = self.externals or []
 		let imbaDir = program.imbaPath
 		let isImba = do(f) (/\.imba$/).test(f) and f.indexOf('styles:') != 0
+
+		# In a nodeweb build the Imba runtime is the node runtime (the server DOM):
+		# its files take the node variant of each module and compile for node.
+		let runtimeDir = nodeweb? ? nfs.realpathSync(imbaDir) + np.sep : null
+		let runtimeFile? = do(f) !!runtimeDir and typeof f == 'string' and f.indexOf(runtimeDir) == 0
+		let runtimeOptions = nodeweb? ? Object.assign({},imbaoptions,platform: 'node') : imbaoptions
 
 		let toAssetJS = do(object)
 			let json = JSON.stringify(object)
@@ -670,6 +685,32 @@ export default class Bundle < Component
 		esb.onResolve(filter: /^_styles_$/) do({importer})
 			# let path = fs.relative(importer)
 			return {path: importer, suffix: '?styles', namespace: 'file'}
+
+		if nodeweb?
+			# esbuild reads the `sideEffects` field of package.json only for a path that
+			# it resolves itself. This resolver reads the field too, so that a runtime
+			# module that no code uses stays out of the bundle, as in other builds.
+			let sideEffectsByDir = {}
+			let sideEffects? = do(dir)
+				let value = sideEffectsByDir[dir]
+				return value if value != undefined
+				let pkg = np.join(dir,'package.json')
+				if nfs.existsSync(pkg)
+					value = JSON.parse(nfs.readFileSync(pkg,'utf8')).sideEffects !== false
+				elif np.dirname(dir) != dir
+					value = sideEffects?(np.dirname(dir))
+				else
+					value = yes
+				sideEffectsByDir[dir] = value
+
+			esb.onResolve(namespace: 'file', filter: /^\.\.?\//) do(args)
+				return unless runtimeFile?(args.importer)
+				let base = np.resolve(args.resolveDir,args.path)
+				for ext in ['','.node.imba','.imba','.mjs','.js']
+					let file = base + ext
+					continue unless nfs.statSync(file, throwIfNoEntry: no)..isFile!
+					return sideEffects?(np.dirname(file)) ? {path: file} : {path: file, sideEffects: no}
+				return
 
 		# Main resolver for imba plugin. Checks for a bunch of different
 		# conditions and returns accordingly
@@ -953,7 +994,7 @@ export default class Bundle < Component
 				return res or {loader: 'css', contents: ""}
 
 			let t = Date.now!
-			let res = await src.compile(imbaoptions,self)
+			let res = await src.compile((runtimeFile?(path) ? runtimeOptions : imbaoptions),self)
 
 			if res.css
 				let style = SourceMapper.strip(res.css or "")
@@ -1406,7 +1447,12 @@ export default class Bundle < Component
 			newouts[output.path] = output
 
 		for outs of addOutputs
-			Object.assign(newouts,outs)
+			for own path,output of outs
+				# Two bundles can write the same file, for example an image that browser
+				# code and server code import. The browser loads it by its url, so the
+				# public output of the file stays.
+				continue if newouts[path]..public and !output.public
+				newouts[path] = output
 
 		# TODO Move the public path re-resolution happen here
 
@@ -1681,7 +1727,7 @@ export default class Bundle < Component
 			if !built? and !program.keep and !program.tmpdir and buildInside
 				cleanOutDir!
 
-			if !built? and program.tmpdir and node? and program.nodeModulesPath
+			if !built? and program.tmpdir and nodeish? and program.nodeModulesPath
 				try
 					nfs.symlinkSync(program.nodeModulesPath,np.resolve(program.tmpdir,'node_modules'),'dir')
 				catch e

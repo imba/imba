@@ -110,7 +110,13 @@ def parseOptions options, extras = []
 	if options.dotenv
 		options.dotvars = dotenv.parse(options.dotenv.body)
 
-	if options.esm
+	if command == 'run' and !options.config.options[options.platform]
+		console.log "imba run error: unknown platform '{options.platform}'"
+		process.exit 1
+
+	# `--esm` selects the ES module preset of node. When the preset of
+	# `--platform` already outputs ES modules, as nodeweb does, it stays.
+	if options.esm and resolvePresets(options.config,{},['node',options.platform]).format != 'esm'
 		options.as ??= 'esm'
 
 	if options.verbose > 1
@@ -275,6 +281,7 @@ def common cmd
 		.option("--writeBundlePathTo <url>", "Write bundle path to a file")
 
 common(cli.command('run [script]', { isDefault: true }).description('Imba'))
+	.option("--platform <platform>", "Platform for entry: node, or nodeweb for browser code on node","node")
 	.option("-i, --instances [count]", "Number of instances to start",fmt.i,1)
 	.option("--inspect", "Debug")
 	.option("--memlimit <bytes>", "Set the memory limit of the process")
