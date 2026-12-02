@@ -528,12 +528,16 @@ def asciiUppercase name
 # The node name of each local name of an HTML element: `div` gives `DIV`.
 const HTML_NODE_NAMES = Object.create(null)
 
+const NON_ASCII = /[^\x00-\x7f]/
+
 # Gives `name` in ASCII lowercase.
 def asciiLowercase name
 	let i = name.length
 	while i > 0
 		let code = name.charCodeAt(--i)
 		if code <= 90 and code >= 65
+			# toLowerCase also changes the letters outside ASCII
+			return name.toLowerCase! unless NON_ASCII.test(name)
 			return name.replace(/[A-Z]+/g) do(m) m.toLowerCase!
 	return name
 

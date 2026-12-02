@@ -64,6 +64,13 @@ check "an HTML element stores attribute names in lowercase, an SVG element keeps
 	assert.equal el.namespaceURI, 'http://www.w3.org/1999/xhtml'
 	assert.equal svg.namespaceURI, 'http://www.w3.org/2000/svg'
 
+check "an HTML element changes only the ASCII letters of an attribute name to lowercase" do
+	let el = <div>
+	el.setAttribute('data-ÉA','1')
+	assert.equal el.getAttribute('DATA-ÉA'), '1'
+	assert.strictEqual el.getAttribute('data-éa'), null
+	assert.equal String(el), '<div data-Éa="1"></div>'
+
 check "setAttribute throws for a name that would break the HTML, as the browser does" do
 	let names = ['','a b','a>b','a/b','a=b','a\u0000b','a\tb','a\nb','a"b',"a'b",'a<b','1a','-a','é','a:b']
 	let el = <div>
