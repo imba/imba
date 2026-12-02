@@ -109,6 +109,7 @@ class InternalName {
 
 var TAG_NAMES = constants.TAG_NAMES;
 var TAG_GLOBAL_ATTRIBUTES = constants.TAG_GLOBAL_ATTRIBUTES;
+var domAttribute = constants.domAttribute;
 
 var TAG_TYPES = {};
 var TAG_ATTRS = {};
@@ -15282,6 +15283,10 @@ class TagAttr extends TagPart {
     return this._key;
   }
 
+  isClassAttr() {
+    return !this._ns && this._key == "class" && !this._chain.length;
+  }
+
   nameIdentifier() {
     return (
       this._nameIdentifier || (this._nameIdentifier = new Identifier(this._key))
@@ -15318,13 +15323,19 @@ class TagAttr extends TagPart {
       );
     }
 
-    if (isAttr) {
-      if ((STACK.isNode() || this._ns == "html") && !this._asset) {
-        // TODO don't compile to setAttribute directly for node
-        // mark compilation as being only for node?
-        STACK.meta().universal = false;
-        return "" + tref + ".setAttribute('" + this._key + "'," + val + ")";
-      }
+    // node and the browser get the same calls: the server DOM runs the same
+    // setters as the browser DOM (svg `src` and `innerHTML`, for example).
+    // `style` on an element is an attribute, so the browser keeps the text as
+    // the server writes it. On a component, `style` stays a property.
+    if (
+      (this._ns == "html" ||
+        (!this._ns &&
+          this._key == "style" &&
+          this._tag &&
+          this._tag._kind != "component")) &&
+      !this._asset
+    ) {
+      return "" + tref + ".setAttr$('" + this._key + "'," + val + ")";
     }
 
     if (STACK.tsc()) {
@@ -15356,18 +15367,6 @@ class TagAttr extends TagPart {
 
     let key = this._key;
 
-    if (key == "tabindex") {
-      key = "tabIndex";
-    } else if (key == "spellCheck") {
-      // the idl property is lowercase - el.spellCheck would be an expando
-      key = "spellcheck";
-    } else if (key == "contentEditable") {
-      // route through set$ / setAttribute like the lowercase form
-      key = "contenteditable";
-    }
-
-    // why delegate differently on node and web?
-    // should rather always delegate value to '#value'?
     if (
       key == "value" &&
       idx$(this._tag._tagName, [
@@ -15376,10 +15375,55 @@ class TagAttr extends TagPart {
         "select",
         "option",
         "button",
-      ]) >= 0 &&
-      !STACK.isNode()
+      ]) >= 0
     ) {
       key = "richValue";
+    } else if (
+      !this._ns &&
+      !this._asset &&
+      !this._chain.length &&
+      this._tag._kind == "element" &&
+      !this._tag.isSVG()
+    ) {
+      // A name that the DOM interfaces of the element know sets the content
+      // attribute, as HTML does, so that the server and the browser write the
+      // same attribute. A state that only a property holds stays a property.
+      let dom = domAttribute(this._tag._tagName, key);
+      if (dom && dom.prop) {
+        return (
+          OP(".", LIT(tref), dom.prop).c() +
+          ("" + op + (this._autovalue ? "true" : val))
+        );
+      } else if (dom) {
+        let name = "'" + dom.attr + "'";
+        // The helper calls a setter that a tag extension defines with the
+        // template name. The helper gets that name when it is not `name`.
+        let prop = toJSIdentifier(key);
+        let ext = prop == dom.attr ? "" : ",'" + prop + "'";
+        if (dom.type == "b" || dom.type == "h") {
+          val = this._autovalue ? "true" : val;
+          return "" + tref + ".attrBool$(" + name + "," + val + ext + ")";
+        } else if (dom.type == "k") {
+          val = this._autovalue ? "true" : val;
+          let words = "'" + dom.details[0] + "','" + dom.details[1] + "'";
+          return (
+            "" + tref + ".attrKeyword$(" + name + "," + val + "," + words + ext + ")"
+          );
+        } else {
+          val = this._autovalue ? "''" : val;
+          return "" + tref + ".attr$(" + name + "," + val + ext + ")";
+        }
+      }
+    }
+
+    if (key == "tabindex") {
+      key = "tabIndex";
+    } else if (key == "spellCheck") {
+      // the idl property is lowercase - el.spellCheck would be an expando
+      key = "spellcheck";
+    } else if (key == "contentEditable") {
+      // route through set$ / setAttribute like the lowercase form
+      key = "contenteditable";
     }
 
     if (this._ns == "css") {
@@ -15434,9 +15478,7 @@ class TagAttr extends TagPart {
         return "" + tref + ".set$('" + key + "'," + val + ")";
       }
     } else if (key.indexOf("data-") == 0) {
-      // "set('{key}',{val})"
-      return "" + tref + ".setAttribute('" + key + "'," + val + ")";
-      // "dataset.{key.slice(5)}{op}{val}"
+      return "" + tref + ".setAttr$('" + key + "'," + val + ")";
     } else if (this._ns) {
       return (
         "" + tref + ".setns$('" + this._ns + "','" + key + "'," + val + ")"
@@ -17187,7 +17229,44 @@ class Tag extends TagLike {
       }
     }
 
+    // `class=value` adds class names as flags do (`<div.name>`): the DOM has
+    // no `class` property for an assignment.
+    if (!STACK.tsc() && (self._kind == "element" || self._kind == "component")) {
+      let parts = [];
+      for (let item of self._attributes) {
+        if (!(item instanceof TagAttr) || !item.isClassAttr()) {
+          parts.push(item);
+          continue;
+        }
+        let value = item.value();
+        if (
+          item._autovalue ||
+          value instanceof Nil ||
+          value instanceof Undefined ||
+          value instanceof False
+        ) {
+          continue;
+        }
+        let raw = value instanceof Str && !value.isTemplate() ? value.raw() : null;
+        if (raw != null && !/['"`\\{}\r\n]/.test(raw)) {
+          // a class name stays in the order of the source, with the flags
+          for (let name of raw.split(/\s+/)) {
+            if (name) parts.push(name);
+          }
+          continue;
+        }
+        self.flag(F.TAG_HAS_DYNAMIC_FLAGS);
+        parts.push(new TagFlag(new IdentifierExpression(value), self));
+      }
+      self._attributes = parts;
+    }
+
     self._attributes = self._attributes.filter(function (item) {
+      if (typeof item == "string") {
+        self._classNames.push(item);
+        return false;
+      }
+
       // a flag with a literal condition (`.on=yes` / `.on=no`) is either
       // always set or never set
       if (item instanceof TagFlag && item._condition && !STACK.tsc()) {

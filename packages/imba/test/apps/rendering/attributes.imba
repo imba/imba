@@ -60,6 +60,89 @@ test 'spellcheck' do
 	let el5 = <div spellcheck="true">
 	eq el5.spellcheck, true
 
+test 'a name of the attribute table sets its content attribute' do
+	let cell = <td colspan=2>
+	eq cell.getAttribute('colspan'), '2'
+	let input = <input readonly=yes>
+	ok input.hasAttribute('readonly')
+	let meta = <meta property='og:title'>
+	eq meta.getAttribute('property'), 'og:title'
+
+test 'a keyword attribute keeps a string' do
+	let el = <div translate='no'>
+	eq el.translate, false
+
+test 'null removes an attribute of the table' do
+	let none = null
+	let el = <a href=none title=none>
+	ok !el.hasAttribute('href')
+	ok !el.hasAttribute('title')
+
+test 'class= adds class names as flags do' do
+	let name = 'c'
+	let el = <div.a class="b">
+	eq el.className, 'a b'
+	let el2 = <div.a class=name>
+	ok el2.classList.contains('a')
+	ok el2.classList.contains('c')
+
+extend tag element
+	set badge value
+		setAttribute('data-badge',value)
+
+test 'a name outside the attribute table is a property, so an extension setter runs' do
+	let el = <div badge='new'>
+	eq el.getAttribute('data-badge'), 'new'
+
+test 'a setter of a tag extension runs for a name of the attribute table' do
+	extend tag td
+		set abbr value
+			setAttribute('data-abbr',value)
+		set colSpan value
+			setAttribute('data-span',value)
+	let el = <td abbr='a' colSpan=2>
+	eq el.getAttribute('data-abbr'), 'a'
+	eq el.getAttribute('data-span'), '2'
+
+test 'xlink:href on an svg element is in the XLink namespace' do
+	let svg = <svg> <use xlink:href='#a'>
+	let use = svg.firstElementChild
+	eq use.getAttributeNS('http://www.w3.org/1999/xlink','href'), '#a'
+	eq use.outerHTML, '<use xlink:href="#a"></use>'
+	let el = <div xlink:href='#b'>
+	eq el.getAttribute('xlink:href'), '#b'
+
+tag null-comp
+
+tag null-paths
+	value = 'v'
+
+	<self>
+		<div$div data-x=value style=value html:foo=value>
+		<null-comp$comp data-x=value aria-label=value for=value>
+		<svg> <circle$circle r=value xlink:href=value>
+
+def nullPathsHave el, has
+	for name in ['data-x','style','foo']
+		eq el.$div.hasAttribute(name), has
+	for name in ['data-x','aria-label','for']
+		eq el.$comp.hasAttribute(name), has
+	eq el.$circle.hasAttribute('r'), has
+	eq el.$circle.hasAttributeNS('http://www.w3.org/1999/xlink','href'), has
+
+test 'null and undefined remove the attribute that a template writes with set$, setns$ or setAttr$' do
+	let el = imba.mount <null-paths>
+	nullPathsHave(el,yes)
+	el.value = null
+	el.render!
+	nullPathsHave(el,no)
+	el.value = 'w'
+	el.render!
+	nullPathsHave(el,yes)
+	el.value = undefined
+	el.render!
+	nullPathsHave(el,no)
+
 let optionalSetterCalls = []
 
 extend tag element

@@ -29,6 +29,82 @@ check "a style property with a JavaScript name renders with its CSS name" do
 	el.style.setProperty('--size','4px')
 	assert.equal String(el), '<div style="background-image: url(a.png);-webkit-line-clamp: 2;float: left;--size: 4px"></div>'
 
+check "an svg element sets innerHTML with its setter" do
+	let html = String(<svg viewBox='0 0 10 10' innerHTML='<path></path>'>)
+	assert.equal html, '<svg viewBox="0 0 10 10"><path></path></svg>'
+
+check "an svg element gets its content from the src setter" do
+	let icon = {type: 'svg', attributes: {viewBox: '0 0 24 24'}, content: '<path d="M1 1"></path>'}
+	assert.equal String(<svg src=icon>), '<svg viewBox="0 0 24 24"><path d="M1 1"></path></svg>'
+
+tag style-box
+	<self> 'x'
+
+check "style on a component is a property that writes the style attribute" do
+	let rule = 'color: red'
+	let html = String(<style-box style=rule>)
+	assert.ok html.indexOf(' style="color: red">x</style-box>') > 0, html
+
+check "a name of the attribute table sets its content attribute" do
+	assert.equal String(<td colspan=2>), '<td colspan="2"></td>'
+	assert.equal String(<input readonly=yes>), '<input readonly="">'
+	assert.equal String(<meta property='og:title'>), '<meta property="og:title">'
+
+check "a keyword attribute keeps a string and writes the keyword of a boolean" do
+	assert.equal String(<div translate='no'>), '<div translate="no"></div>'
+	assert.equal String(<div spellcheck=no>), '<div spellcheck="false"></div>'
+
+check "null removes an attribute of the table" do
+	let none = null
+	assert.equal String(<a href=none title=none>), '<a></a>'
+
+check "class= adds class names as flags do" do
+	let name = 'c'
+	assert.equal String(<div.a class="b">), '<div class="a b"></div>'
+	assert.equal String(<div.a class=name>), '<div class="a c"></div>'
+
+extend tag element
+	set badge value
+		setAttribute('data-badge',value)
+
+check "a name outside the attribute table is a property, so an extension setter runs" do
+	assert.equal String(<div badge='new'>), '<div data-badge="new"></div>'
+
+check "a setter of a tag extension runs for a name of the attribute table" do
+	extend tag td
+		set itemprop value
+			setAttribute('data-item',value)
+		set abbr value
+			setAttribute('data-abbr',value)
+		set colSpan value
+			setAttribute('data-span',value)
+	assert.equal String(<td itemprop='x' abbr='a' colSpan=2>), '<td data-item="x" data-abbr="a" data-span="2"></td>'
+
+check "an attribute with a prefix writes its qualified name" do
+	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'
+	let el = <svg>
+	el.setAttributeNS('http://www.w3.org/1999/xlink','xlink:title','t')
+	assert.equal String(el), '<svg xlink:title="t"></svg>'
+	assert.equal el.getAttributeNS('http://www.w3.org/1999/xlink','title'), 't'
+
+tag null-comp
+
+check "null removes the attribute that a template writes with set$, setns$ or setAttr$" do
+	let none = null
+	assert.equal String(<div data-x=none style=none html:foo=none>), '<div></div>'
+	assert.equal String(<null-comp data-x=none aria-label=none for=none>), '<null-comp class="_ssr_"></null-comp>'
+	assert.equal String(<svg> <circle r=none xlink:href=none>), '<svg><circle></circle></svg>'
+
+check "setAttribute and className store the value as a string, as the browser does" do
+	let el = <div>
+	el.setAttribute('data-n',5)
+	el.setAttribute('title',null)
+	assert.equal el.getAttribute('data-n'), '5'
+	assert.equal String(el), '<div data-n="5" title="null"></div>'
+	let named = <div>
+	named.className = null
+	assert.equal String(named), '<div class="null"></div>'
+
 check "classList.remove removes the class name" do
 	let el = <div.a.b.c>
 	el.classList.remove('b')
