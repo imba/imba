@@ -42,6 +42,20 @@ tag stream-copy
 	<self>
 		<div.copy innerHTML=String(<stream-inner>)>
 
+tag stream-inner-copy
+	def render
+		let inner = <stream-inner>
+		<self> <div.copy innerHTML=inner.innerHTML>
+
+# A tag that writes its server HTML in its own #writeHTML method.
+tag stream-writer
+	message = 'not rendered'
+	def render
+		message = 'rendered'
+		<self> message
+	def #writeHTML out, parentName
+		out.html += "<p>{message}</p>"
+
 const quick = do Promise.resolve!
 
 # Renders in slices of 0 ms: each component renders in a slice of its own.
@@ -97,6 +111,18 @@ def main
 		let once = String(<stream-copy>)
 		assert.ok once.indexOf('<b>inner</b>') > 0, once
 		let chunks = await stream(do <stream-copy>)
+		assert.equal chunks.join(''), once
+
+	await check "the innerHTML of a new component in a render during a slice has the rendered content" do
+		let once = String(<stream-inner-copy>)
+		assert.ok once.indexOf('<b>inner</b>') > 0, once
+		let chunks = await stream(do <stream-inner-copy>)
+		assert.equal chunks.join(''), once
+
+	await check "a deferred component with its own #writeHTML writes after its render" do
+		let once = String(<div> <stream-writer>)
+		assert.equal once, '<div><p>rendered</p></div>'
+		let chunks = await stream(do <div> <stream-writer>)
 		assert.equal chunks.join(''), once
 
 	await check "renderStream does not render an html element" do

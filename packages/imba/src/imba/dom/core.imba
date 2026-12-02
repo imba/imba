@@ -580,6 +580,20 @@ def renderDeferred comp
 	serverSlice.current = prev
 	return
 
+# Appends the HTML of `node` to `out.html` with its #writeHTML method. A
+# component that renderStream deferred renders first, or the writer of
+# renderStream stops at it.
+def writeNode node, out, parentName
+	let later = serverSlice.deferred
+	if later and later.has(node)
+		if out.deferred === later
+			# renderStream renders this component, then goes on from here
+			out.stop = node
+			return
+		# another writer (a String call in a render) needs the content now
+		renderDeferred(node)
+	node.#writeHTML(out,parentName)
+
 # Appends the children of `el` from index `from` to `out.html`. With adoption
 # markers, a Text node that follows another Text node, or that is empty, gets
 # `<!--|-->` first, so the browser parser keeps one node for each.
@@ -590,7 +604,6 @@ def writeChildren el, out, from
 	let nodes = el.childNodes
 	let len = nodes.length
 	let i = from
-	let write
 	# the browser reads the content of these elements as text: no marks
 	unless adoptMarks and !textOnlyElements[name]
 		# Adjacent text children are escaped as one string:
@@ -608,8 +621,8 @@ def writeChildren el, out, from
 				if text
 					out.html += escapeTextContent(text,name)
 					text = ""
-				if write = item.#writeHTML
-					write.call(item,out,name)
+				if item.#writeHTML
+					writeNode(item,out,name)
 					if out.stop
 						out.frames.push({node: el, next: i, depth: out.depth, end: ''})
 						return
@@ -638,8 +651,8 @@ def writeChildren el, out, from
 			out.html += escapeTextContent(str,name)
 		elif item
 			textBefore = no
-			if write = item.#writeHTML
-				write.call(item,out,name)
+			if item.#writeHTML
+				writeNode(item,out,name)
 				if out.stop
 					out.frames.push({node: el, next: i, depth: out.depth, end: ''})
 					return
@@ -769,24 +782,18 @@ export class Element < Node
 
 	get innerHTML
 		return #innerHTML if #innerHTML
+		# a component that renderStream deferred renders before its children are read
+		renderDeferred(self) if serverSlice.deferred..has(self)
 		let out = new HTMLWriter
 		self.#writeInner(out)
 		out.html
 
 	get outerHTML
 		let out = new HTMLWriter
-		self.#writeHTML(out,null)
+		writeNode(self,out,null)
 		out.html
 
 	def #writeHTML out, parentName
-		let later = serverSlice.deferred
-		if later and later.has(self)
-			if out.deferred === later
-				# renderStream renders this component, then goes on from here
-				out.stop = self
-				return
-			# another writer (a String call in a render) needs the content now
-			renderDeferred(self)
 		self.#writeElement(out)
 
 	# Appends the HTML of the children to `out.html`.
@@ -1395,7 +1402,7 @@ export def renderStream create, write, o = {}
 	startSlice!
 	try
 		let root = create!
-		root.#writeHTML(out,null)
+		writeNode(root,out,null)
 		while out.stop
 			let comp = out.stop
 			out.stop = null
