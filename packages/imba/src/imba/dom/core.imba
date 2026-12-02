@@ -70,8 +70,9 @@ export const customElements = new CustomElementRegistry
 
 export const CUSTOM_TYPES = {}
 
-# The element class for each tag name that createElement resolved.
-# defineTag removes the entries of the names that it defines.
+# The element class of each tag name of the schema and of each defined tag,
+# after createElement resolved the name. defineTag removes the entries of the
+# names that it defines.
 const ELEMENT_CLASSES = {}
 
 export def getTagType typ, klass
@@ -194,7 +195,12 @@ export class Document
 		#location ||= new Location('http://localhost/')
 
 	def createElement name
-		let ctor = ELEMENT_CLASSES[name] ||= getTagType(name)
+		let ctor = ELEMENT_CLASSES[name]
+		unless ctor
+			ctor = getTagType(name)
+			# An unknown name gets HTMLElement. It is not kept, because there
+			# is no limit to the number of unknown names.
+			ELEMENT_CLASSES[name] = ctor if TYPES[name] or MAP[name]
 		let el = new ctor(name)
 		el.nodeName = name
 		return el
