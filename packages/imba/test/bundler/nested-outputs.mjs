@@ -21,8 +21,12 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 const files = {
 	'package.json': JSON.stringify({ name: 'nested-outputs-app', version: '1.0.0' }),
-	// A define of the base preset: all bundles share the preset.
-	'imbaconfig.json': JSON.stringify({ options: { base: { define: { 'globalThis.APP_BUILD': '"nested"' } } } }),
+	// A define of the base preset, which all bundles share, and a banner of the
+	// esm preset that declares require
+	'imbaconfig.json': JSON.stringify({ options: {
+		base: { define: { 'globalThis.APP_BUILD': '"nested"' } },
+		esm: { banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" }
+	} }),
 	'pic.png': PNG,
 	// A CommonJS package that requires a node builtin, as the `debug` package does
 	'node_modules/needs-tty/package.json': JSON.stringify({ name: 'needs-tty', version: '1.0.0', main: 'index.js' }),
@@ -80,6 +84,10 @@ test('an image that the web bundle and the nodeweb bundle import is in the publi
 
 test('a node bundle next to a nodeweb bundle reads the env of its process', () => {
 	assert.strictEqual(run(server.job).env, 'runtime-value')
+})
+
+test('a node bundle whose config banner declares require runs', () => {
+	assert.strictEqual(run(server.job).fs, 'function')
 })
 
 fs.rmSync(dir, { recursive: true, force: true })
