@@ -67,8 +67,10 @@ extend tag element
 	set badge value
 		setAttribute('data-badge',value)
 
-check "a name outside the attribute table is a property, so an extension setter runs" do
-	assert.equal String(<div badge='new'>), '<div data-badge="new"></div>'
+check "a name outside the attribute table sets a property and writes no attribute" do
+	let el = <div badge='new' tally=2>
+	assert.equal el.tally, 2
+	assert.equal String(el), '<div data-badge="new"></div>'
 
 check "a setter of a tag extension runs for a name of the attribute table" do
 	extend tag td

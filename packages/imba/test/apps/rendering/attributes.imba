@@ -64,7 +64,7 @@ test 'a name of the attribute table sets its content attribute' do
 	let cell = <td colspan=2>
 	eq cell.getAttribute('colspan'), '2'
 	let input = <input readonly=yes>
-	ok input.hasAttribute('readonly')
+	assert input.hasAttribute('readonly')
 	let meta = <meta property='og:title'>
 	eq meta.getAttribute('property'), 'og:title'
 
@@ -75,23 +75,25 @@ test 'a keyword attribute keeps a string' do
 test 'null removes an attribute of the table' do
 	let none = null
 	let el = <a href=none title=none>
-	ok !el.hasAttribute('href')
-	ok !el.hasAttribute('title')
+	eq el.hasAttribute('href'), no
+	eq el.hasAttribute('title'), no
 
 test 'class= adds class names as flags do' do
 	let name = 'c'
 	let el = <div.a class="b">
 	eq el.className, 'a b'
 	let el2 = <div.a class=name>
-	ok el2.classList.contains('a')
-	ok el2.classList.contains('c')
+	assert el2.classList.contains('a')
+	assert el2.classList.contains('c')
 
 extend tag element
 	set badge value
 		setAttribute('data-badge',value)
 
-test 'a name outside the attribute table is a property, so an extension setter runs' do
-	let el = <div badge='new'>
+test 'a name outside the attribute table sets a property and writes no attribute' do
+	let el = <div badge='new' tally=2>
+	eq el.tally, 2
+	eq el.hasAttribute('tally'), no
 	eq el.getAttribute('data-badge'), 'new'
 
 test 'a setter of a tag extension runs for a name of the attribute table' do
