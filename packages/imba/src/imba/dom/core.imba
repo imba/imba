@@ -10,11 +10,16 @@ import {ELEMENTS,INTERFACES} from './schema.mjs'
 import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
-import {getDeepPropertyDescriptor} from '../utils'
 import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString} from './hash'
 
 const manifest = {}
+
+# Called on an object with a key, these give the setter and the getter of the
+# closest property `key` of the object and its prototypes. A data property gives
+# undefined.
+const lookupSetter = Object.prototype.__lookupSetter__
+const lookupGetter = Object.prototype.__lookupGetter__
 
 # The `use_*` functions of the runtime record the features that the program uses here.
 global.imba ||= {}
@@ -1557,15 +1562,15 @@ export class Element < Node
 		self.className = ((flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
 
 	def set$ key, value
-		let desc = getDeepPropertyDescriptor(this,key,Element)
-		if !desc or !desc.set
+		unless lookupSetter.call(this,key)
 			setAttr$(key,value)
-		else
-			if (value === 'true' or value === 'false') and desc.get and typeof desc.get.call(this) == 'boolean'
-				# Boolean IDL properties like spellcheck make any non-empty string
-				# (also 'false') true, so the strings become booleans.
-				value = value === 'true'
-			self[key] = value
+			return
+		if value === 'true' or value === 'false'
+			let getter = lookupGetter.call(this,key)
+			# Boolean IDL properties like spellcheck make any non-empty string
+			# (also 'false') true, so the strings become booleans.
+			value = value === 'true' if getter and typeof getter.call(this) == 'boolean'
+		self[key] = value
 		return
 
 	# Sets the attribute `name`. `null` and `undefined` remove it.
