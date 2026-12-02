@@ -410,7 +410,8 @@ add 'teleports', 'a-teleports', (do {label: 'Ada', hits: 0}), (do S.label = 'Eve
 
 # Content set with `innerHTML=` and with the `src` of an `<svg>`: the server
 # writes the hash of the content in `data-ssr-h`. The browser keeps the server
-# nodes when it sets a value with the same hash.
+# nodes when it sets a value with the same hash. The adoption takes the child
+# nodes that follow such content, as `section.intro` has.
 tag a-mark
 	def render
 		<self> <svg.mark src=S.mark>
@@ -421,6 +422,9 @@ tag a-regions
 			<article.md innerHTML=S.md>
 			<div.empty innerHTML=S.empty>
 			<span.ico innerHTML=S.icon>
+			<section.intro innerHTML=S.intro>
+				<button.copy> "Copy"
+				"by {S.label}"
 			<a-mark>
 			<p.after> "after {S.label}"
 
@@ -428,7 +432,7 @@ const MD = '<h3>Start</h3>\n<p>Learn <b>Imba</b> with <a href="/docs?a=1&amp;b=2
 const MARK = {type: 'svg', attributes: {viewBox: '0 0 8 8', fill: 'none'}, content: '<rect width="8" height="8"></rect><circle cx="4" cy="4" r="2"></circle>'}
 const MARK2 = {type: 'svg', attributes: {viewBox: '0 0 8 8', fill: 'none'}, content: '<path d="M0 0L8 8"></path>'}
 
-add 'regions', 'a-regions', (do {md: MD, empty: '', icon: '<svg viewBox="0 0 10 10"><path d="M0 0h10v10z"></path></svg>', mark: MARK, label: 'Ada'}), do
+add 'regions', 'a-regions', (do {md: MD, empty: '', icon: '<svg viewBox="0 0 10 10"><path d="M0 0h10v10z"></path></svg>', intro: '<em>Intro</em> text', mark: MARK, label: 'Ada'}), do
 	S.label = 'Eve'
 	S.md = MD + '<p>new</p>'
 	S.mark = MARK2

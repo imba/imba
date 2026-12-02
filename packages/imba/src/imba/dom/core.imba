@@ -1340,14 +1340,17 @@ export class Element < Node
 
 	# Appends the HTML of the children to `out.html`. The HTML that innerHTML
 	# set comes first, then the nodes that were added after it. `name` is the
-	# local name of the element.
-	def #writeInner out, name = self.localName
+	# local name of the element. `hash` is the hash of the HTML in the adoption
+	# marks (`data-ssr-h`), or null.
+	def #writeInner out, name = self.localName, hash = null
 		let html = #innerHTML
 		# In a script or a style, the HTML and the text after it are escaped as
 		# one string, as two adjacent texts are: together they can end the element.
 		if html and (name == 'script' or name == 'style') and self.childNodes.length
 			return writeChildren(self,out,0,name,String(html))
 		out.html += html if html
+		# `imba.adopt` takes the nodes after this comment for the nodes after the HTML
+		out.html += '<!--/' + hash + '-->' if hash and self.childNodes.length and !textOnlyElements[name]
 		writeChildren(self,out,0,name)
 
 	# Appends the HTML of the element and its children to `out.html`.
@@ -1379,10 +1382,13 @@ export class Element < Node
 
 		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
 		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
+		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + #adoptId + '"' if #adoptId
-			# `imba.adopt` keeps this content when the browser sets a value with the same hash
-			out.html += ' data-ssr-h="' + hashString(String(#innerHTML)) + '"' if #innerHTML
+			if #innerHTML
+				# `imba.adopt` keeps this content when the browser sets a value with the same hash
+				hash = hashString(String(#innerHTML))
+				out.html += ' data-ssr-h="' + hash + '"'
 
 		let attrs = self.attributes
 		let style = ##style
@@ -1401,7 +1407,7 @@ export class Element < Node
 
 		let start = out.html.length
 		out.depth++
-		self.#writeInner(out,typ)
+		self.#writeInner(out,typ,hash)
 		out.depth--
 		# the HTML parser drops a line feed right after the start tag
 		if leadingNewlineElements[typ] and out.html.charCodeAt(start) === 10

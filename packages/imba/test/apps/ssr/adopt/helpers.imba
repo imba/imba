@@ -58,8 +58,9 @@ const FORM = {input: 1, textarea: 1, select: 1, option: 1}
 
 # Writes the children of `node` as text, to compare two subtrees. The text
 # leaves out what an adoption adds and what the browser does not show: the
-# separator and slot start comments, empty texts, `data-ssr`, `_ssr_`, and
-# the order of the classes and attributes. Form values come from properties.
+# separator, slot start and `innerHTML` end comments, empty texts, `data-ssr`,
+# `_ssr_`, and the order of the classes and attributes. Form values come from
+# properties.
 export def ser node
 	let s = ''
 	let text = null
@@ -67,7 +68,7 @@ export def ser node
 		if c.nodeType == 3
 			text = (text ?? '') + c.data if c.data !== ''
 			continue
-		continue if c.nodeType == 8 and (c.data == '|' or c.data.charCodeAt(0) == 91)
+		continue if c.nodeType == 8 and (c.data == '|' or c.data.charCodeAt(0) == 91 or c.data.charCodeAt(0) == 47)
 		continue unless c.nodeType == 1 or c.nodeType == 8
 		if text !== null
 			s += JSON.stringify(text)
