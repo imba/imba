@@ -761,7 +761,7 @@ Object.assign(claimDOM,{
 export def createDynamic value, parent, flags, text, place
 	if value == null or value == undefined
 		if claim.depth
-			let node = claim.place(parent or place,null)
+			let node = claim.empty(parent,place)
 			return node if node
 		return createComment('')
 	elif value isa Node

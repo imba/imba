@@ -19,6 +19,26 @@ import {commit} from '../scheduler'
 # A node that a creation call made because the server node did not fit has
 # `##claimRef`: the server node that was at the cursor. The new node replaces
 # that server node when it is inserted.
+#
+# The code of an `if` branch makes the elements and the lists of the branch
+# first, and then places the texts, the empty comments and the nodes of the
+# branch in their order. A creation call for a node that a later call places
+# is an ahead call: a node of a branch, a tag that a method returns, an item
+# of a list in a branch. An ahead call takes a server node after the cursor
+# (past the texts and the empty comments that the later calls take), and the
+# cursor stays. Such a server node has `##claimReserved` until the call that
+# places it moves the cursor after it (`claimTake`). A node that an ahead call
+# made new has `##claimNew`: the call that places it puts it at the cursor
+# (`claimPutNew`).
+#
+# A fragment or a list without a parent is placed later too (`#claimAhead`),
+# and so is a fragment or a list in it. A slot is not, and a fragment whose
+# place is not placed later is not (fallback content of a slot, or an item of
+# a keyed list in order). The creation calls of the children of a fragment or
+# a list that is placed later are ahead calls. A text or an empty place in
+# such a fragment gets a new node. If the call site does not keep that node,
+# the call that places it takes the server node in its place (`##claimSwap`).
+# If the call site keeps the node, the new node replaces the server node.
 
 def describeNode node
 	return 'nothing' unless node
@@ -77,6 +97,7 @@ def openCursor el
 def closeCursor holder
 	holder.##claimAt = undefined
 	holder.##claimLast = undefined
+	holder.##claimAheadAt = holder.##claimAheadFrom = undefined
 	return
 
 # Whether `node` is the fragment `frag` or is inside it (through the fragments
@@ -90,13 +111,15 @@ def claimContains frag, node
 
 # Ends the inline fragments of `holder` that do not contain `node`: a node
 # made under `node` comes after them, so their end comments are at the cursor.
+# A fragment whose creation was an ahead call takes the end comment after the
+# server nodes that the ahead calls took.
 def claimSettle holder, node
 	let pending = holder.##claimEnds
 	while pending.length
 		let frag = pending[pending.length - 1]
 		break if claimContains(frag,node)
 		pending.pop!
-		frag.#end = claimEndComment(holder,'slot')
+		frag.#end = frag.#claimAhead ? claimAheadEnd(holder,'slot') : claimEndComment(holder,'slot')
 		frag.#claimEndPending = no
 	return
 
@@ -136,8 +159,10 @@ def hasClasses el, flags
 # Takes the element at the cursor of `holder` when its tag name is `name`
 # (and its `is` attribute is `isName`). When the element at the cursor has
 # another tag name, the claim can take the next server node (see
-# `claimPastExtra`). `flags`: the static classes of the creation call.
-def claimElementAt holder, name, isName, flags
+# `claimPastExtra`). `flags`: the static classes of the creation call. With
+# `ahead`, the creation call is an ahead call (see `claimAheadElement`).
+def claimElementAt holder, name, isName, flags, ahead
+	return claimAheadElement(holder,name,isName,flags) if ahead
 	let at = claimCursor(holder)
 	if at and at.nodeType == 1 and at.localName == name
 		return null unless claimFree(holder,at,isName)
@@ -151,6 +176,7 @@ def claimElementAt holder, name, isName, flags
 # Whether a creation call under `holder` can take the server element `el`
 # that has its tag name, with the `is` attribute `isName`.
 def claimFree holder, el, isName
+	return no if el.##claimReserved
 	# only its getter takes the server element of a reference that the
 	# render reads before its place (see claimReferencePlace)
 	return no if claim.early and el.##claimEarly and el.##claimEarly != holder
@@ -158,7 +184,9 @@ def claimFree holder, el, isName
 
 # When the server element `at` has another tag name than `name`, and the next
 # server node has the tag name `name` and the static classes `flags`, no
-# render places `at`: removes `at` and returns the next node. Else null.
+# render places `at` at the cursor: removes `at` and returns the next node. A
+# node that an ahead call took stays for the call that places it (see
+# `claimRemoveRange`). Else null.
 def claimPastExtra holder, at, name, isName, flags
 	return null unless at and at.nodeType == 1 and !(claim.early and at.##claimEarly)
 	let next = claimAfter(holder,at)
@@ -180,30 +208,173 @@ def claimChildren el
 
 # Marks `node` as made at the cursor of `holder`, because the server node
 # there did not fit. The server node at the cursor is the node at the same
-# place: `node` replaces it when it is inserted.
+# place: `node` replaces it when it is inserted. A server node that an ahead
+# call took stays for the call that places it.
 def claimMissed holder, node, want
 	let at = claimCursor(holder)
-	node.##claimRef = at
-	holder.##claimAt = claimAfter(holder,at) if at
+	if at and at.##claimReserved
+		node.##claimRef = null
+	else
+		node.##claimRef = at
+		holder.##claimAt = claimAfter(holder,at) if at
 	claim.created++
 	claimNote('element',holder,want,at)
 	return node
 
-# Marks the server element `el`, which a creation call without a parent took
-# under `holder`. A render places such an element later, for example a tag
-# that a method returns.
+# Whether a creation call under `parent`, or without a parent for a later
+# place under `place`, is an ahead call (see the start of this file).
+# `holder` is the node with the cursor for the call.
+def claimAheadFor holder, parent, place
+	return no if holder isa ElementAt
+	return !!parent.#claimAhead if parent
+	return place..#claimAhead ?? yes
+
+# The server node where the look-ahead of the next ahead call under `holder`
+# starts: the node after the last server node that an ahead call took, or the
+# cursor when the cursor moved after that take.
+def claimAheadStart holder
+	let at = claimCursor(holder)
+	holder.##claimAheadFrom === at ? holder.##claimAheadAt : at
+
+# Marks the server node `node` as taken by an ahead call under `holder`. The
+# next look-ahead starts after it.
+def claimReserve holder, node
+	node.##claimReserved = yes
+	node.##claimBy = holder
+	holder.##claimAheadFrom = claimCursor(holder)
+	holder.##claimAheadAt = claimAfter(holder,node)
+	return node
+
+# Whether the look-ahead of an ahead call goes past the server node `n`: a
+# node that an ahead call took, or a text, a separator or an empty comment,
+# which the placement calls of the slots before the call take.
+def claimSkips n
+	n.##claimReserved or n.nodeType == 3 or (n.nodeType == 8 and (n.data == '' or n.data == '|'))
+
+# Takes for an ahead call under `holder` the server element with the tag name
+# `name` (and the `is` attribute `isName`). The look-ahead starts at
+# `claimAheadStart` and goes past the nodes of `claimSkips`. Past such a node,
+# the element must also have the static classes `flags`. When the element
+# there has another tag name, the next element can fit (see `claimPastExtra`).
+# Returns null when no server element fits.
+def claimAheadElement holder, name, isName, flags
+	let at = claimAheadStart(holder)
+	let n = at
+	while n and claimSkips(n)
+		n = claimAfter(holder,n)
+	unless n and n.nodeType == 1 and n.localName == name and (n == at or hasClasses(n,flags)) and claimFree(holder,n,isName)
+		n = claimPastExtra(holder,n,name,isName,flags)
+		return null unless n
+	claimReserve(holder,n)
+	claim.claimed++
+	return n
+
+# Marks `node` as made new by an ahead call under `holder`, because no server
+# element fit. When the look-ahead (past the nodes of `claimSkips`) comes to a
+# server element, that element is the node at the same place: `node` replaces
+# it when the call that places `node` comes (`claimPutNew`).
+def claimAheadMissed holder, node, want
+	let at = claimAheadStart(holder)
+	while at and claimSkips(at)
+		at = claimAfter(holder,at)
+	node.##claimNew = yes
+	node.##claimBy = holder
+	if at and at.nodeType == 1 and !at.##claimReserved and !(claim.early and at.##claimEarly)
+		node.##claimRef = at
+		claimReserve(holder,at)
+		claimPend(holder,at)
+	claim.created++
+	claimNote('element',holder,want,at)
+	return node
+
+# Moves the cursor of `holder` after the server node `node`, which an ahead
+# call took, for the call that places `node`. The server nodes from the cursor
+# up to `node` are removed. When `node` is before the cursor, it moves to the
+# cursor.
+def claimTake holder, node
+	node.##claimReserved = no
+	node.##claimBy = undefined
+	let par = claimParentOf(holder)
+	let at = claimCursor(holder)
+	let n = at
+	while n and n != node
+		n = claimAfter(holder,n)
+	if n
+		claimRemoveRange(holder,at,node) if at != node
+		holder.##claimAt = claimAfter(holder,node)
+	elif par
+		let before = at and at.parentNode == par ? at : null
+		unless node.parentNode == par and node.nextSibling == before
+			claimNote('element',holder,describeNode(node),at)
+			par.insertBefore(node,before)
+	return node
+
+# Puts `node`, which an ahead call made new, at the cursor of `holder`, for the
+# call that places `node`. With `##claimRef`, `node` takes the place of that
+# server node. A text or an empty comment takes the place of the same kind of
+# server node at the cursor.
+def claimPutNew holder, node
+	node.##claimNew = no
+	node.##claimBy = undefined
+	let par = claimParentOf(holder)
+	let ref = node.##claimRef
+	node.##claimRef = undefined
+	if ref
+		ref.##claimReserved = no
+		ref.##claimUnplaced = no
+	if ref and par and ref.parentNode == par
+		let at = claimCursor(holder)
+		let n = at
+		while n and n != ref
+			n = claimAfter(holder,n)
+		if n
+			claimRemoveRange(holder,at,ref) if at != ref
+			holder.##claimAt = claimAfter(holder,ref)
+			holder.##claimLast = node if holder.##claimLast == ref
+			par.replaceChild(node,ref)
+			return node
+		# the server node is before the cursor
+		claimNote('extra',holder,'nothing',ref)
+		par.removeChild(ref)
+	let at = claimCursor(holder)
+	let old = null
+	if node.nodeType == 3
+		if at and at.nodeType == 8 and at.data == '|'
+			# a separator, or the place of an empty text on the server
+			if node.data === ''
+				old = at
+			else
+				at = holder.##claimAt = claimAfter(holder,at)
+		old ||= at if at and at.nodeType == 3
+		claimNote('text',holder,node.data,at) unless old and (old.nodeType == 8 or old.data === node.data)
+	elif node.nodeType == 8 and node.data == ''
+		old = at if at and at.nodeType == 8 and at.data == '' and !at.##claimReserved
+		claimNote('comment',holder,'<!---->',at) unless old
+	if old and par
+		holder.##claimAt = claimAfter(holder,old)
+		holder.##claimLast = node if holder.##claimLast == old
+		par.replaceChild(node,old)
+		return node
+	par.insertBefore(node,at and at.parentNode == par ? at : null) if par
+	return node
+
+# Marks the server node `el`, which a creation call without a parent or an
+# ahead call took under `holder`. A render places such a node later, for
+# example a tag that a method returns.
 def claimPend holder, el
 	el.##claimUnplaced = yes
 	(holder.##claimPending ||= []).push(el)
 	return
 
-# Removes the server elements that creation calls without a parent took under
-# `holder` and that no render placed. A client render does not put such an
-# element in the page.
+# Removes the server nodes that creation calls without a parent or ahead calls
+# took under `holder` and that no render placed. A client render does not put
+# such a node in the page.
 def claimDropPending holder
 	for el in holder.##claimPending
 		continue unless el.##claimUnplaced
 		el.##claimUnplaced = no
+		el.##claimReserved = no
+		el.##claimBy = undefined
 		continue unless el.parentNode
 		claimNote('extra',holder,'nothing',el)
 		el.parentNode.removeChild(el)
@@ -212,9 +383,25 @@ def claimDropPending holder
 
 # Inserts `node` into `parent` during an adoption render, and returns yes
 # when that is done: a server node is already in place, and a node from
-# `claimMissed` replaces its server node.
+# `claimMissed` replaces its server node. A node of an ahead call goes to the
+# cursor of the node that the call was under (`claimTake`, `claimPutNew`).
+# In a fragment that the code places later, the call that places the fragment
+# places the node. A fragment (`parent`) keeps its children: the caller adds
+# the node to it.
 def claimInsert node, parent
 	node.##claimUnplaced = no if node.##claimUnplaced
+	if node.##claimReserved or node.##claimNew
+		if parent.#claimAhead
+			claimOpen(parent)
+			return no
+		let holder = node.##claimBy
+		let frag = !parent.nodeType
+		if holder and (frag ? parent.#claimHolder == holder : claimParentOf(holder) == parent)
+			node.##claimReserved ? claimTake(holder,node) : claimPutNew(holder,node)
+			return !frag
+		# a node that goes to another parent: no server node of that parent
+		node.##claimReserved = node.##claimNew = no
+		node.##claimBy = node.##claimRef = undefined
 	return yes if node.parentNode == parent
 	let ref = node.##claimRef
 	if ref !== undefined
@@ -224,6 +411,16 @@ def claimInsert node, parent
 			return yes
 	return no
 
+# Moves the cursor of the fragment `frag` past `node`, when the code appends
+# `node` to `frag` and an ahead call under that cursor made `node`. The node
+# stays unplaced until the code places `frag` (see `claimPend`).
+def claimAppend frag, node
+	return unless node.##claimReserved or node.##claimNew
+	let holder = node.##claimBy
+	return unless holder and frag.#claimHolder == holder
+	node.##claimReserved ? claimTake(holder,node) : claimPutNew(holder,node)
+	return
+
 # The node to insert a new child before, when it goes into `parent` during
 # an adoption render: the cursor of `parent`.
 def claimBefore parent
@@ -231,13 +428,15 @@ def claimBefore parent
 	return at if at and at.parentNode == parent
 	return null
 
-# Removes the server nodes from `from` up to `to` (not included).
+# Removes the server nodes from `from` up to `to` (not included). The nodes
+# that ahead calls took stay for the calls that place them.
 def claimRemoveRange holder, from, to
 	let n = from
 	while n and n != to
 		let next = n.nextSibling
-		claimNote('extra',holder,'nothing',n)
-		n.parentNode.removeChild(n)
+		unless n.##claimReserved
+			claimNote('extra',holder,'nothing',n)
+			n.parentNode.removeChild(n)
 		n = next
 	return
 
@@ -246,7 +445,7 @@ def claimRemoveRange holder, from, to
 def claimEndComment holder, data
 	let at = claimCursor(holder)
 	let n = at
-	while n and !(n.nodeType == 8 and n.data == data)
+	while n and !(n.nodeType == 8 and n.data == data and !n.##claimReserved)
 		n = claimAfter(holder,n)
 	if n
 		claimRemoveRange(holder,at,n) if at != n
@@ -269,7 +468,7 @@ def claimPlace holder, item
 	let par = claimParentOf(holder)
 
 	if type === 'undefined' or item === null
-		if at and at.nodeType == 8 and at.data == ''
+		if at and at.nodeType == 8 and at.data == '' and !at.##claimReserved
 			holder.##claimAt = claimAfter(holder,at)
 			claim.claimed++
 			return at
@@ -307,12 +506,29 @@ def claimPlace holder, item
 		return t
 
 	item.##claimUnplaced = no if item.##claimUnplaced
+	if item.##claimReserved
+		return claimPlaced(claimTake(holder,item),par)
+
+	if item.##claimNew
+		if item.##claimSwap
+			# a text or an empty place of an ahead call: the server node at the
+			# cursor takes its place, also in the render context of a text
+			# that a method returns
+			item.##claimNew = no
+			let node = claimPlace(holder,item.nodeType == 3 ? item.data : null)
+			item.##claimCtx.text = node if item.##claimCtx
+			return node
+		return claimPlaced(claimPutNew(holder,item),par)
+
 	if item.parentNode and item.parentNode == par
 		# claimed: already in place
 		return claimPlaced(item,par)
 
 	if item.#claimPlaceIn
 		return item.#claimPlaceIn(holder)
+
+	if item.#claimPlaceList
+		return item.#claimPlaceList(holder)
 
 	# A node from `claimMissed`: it replaces its server node (the repair is
 	# noted already)
@@ -329,12 +545,13 @@ def claimPlaced node, par
 	node.#insertInto(par) if par and node isa global.Element
 	return node
 
-# Puts `node` at the cursor of `holder`, in place of the server node `old`.
+# Puts `node` at the cursor of `holder`, in place of the server node `old`. A
+# server node that an ahead call took stays for the call that places it.
 def claimReplace holder, node, old, kind
 	let par = claimParentOf(holder)
 	let at = claimCursor(holder)
 	claimNote(kind,holder,describeNode(node),old or at)
-	if old and par and old.parentNode == par
+	if old and par and old.parentNode == par and !old.##claimReserved
 		holder.##claimAt = claimAfter(holder,old) if old == at
 		par.replaceChild(node,old)
 		return node
@@ -380,13 +597,15 @@ def sweep
 			# inline fragments that end with their holder
 			claimSettle(h,h) if h.##claimEnds.length
 			h.##claimEnds = undefined
-		claimDropPending(h) if h.##claimPending
 		let at = claimCursor(h)
 		let par = claimParentOf(h)
 		# a slot ends at its end comment; the node that holds it sweeps the rest
 		if at and par and at.parentNode == par and !h.#isSlot
 			let last = h.##claimLast
 			claimRemoveRange(h,at,last and last.parentNode == par ? last.nextSibling : null)
+		# the cursor can be at a server node that an ahead call took and no
+		# render placed: claimRemoveRange keeps that node for this call
+		claimDropPending(h) if h.##claimPending
 		closeCursor(h)
 	return
 
@@ -398,6 +617,9 @@ def claimAbandon mark
 		let h = claim.holders[i++]
 		closeCursor(h)
 		h.##claimEnds = undefined
+		for el in (h.##claimPending or [])
+			el.##claimUnplaced = el.##claimReserved = no
+			el.##claimBy = undefined
 		h.##claimPending = undefined
 	claim.holders.length = mark
 	return
@@ -756,21 +978,23 @@ def claimElement name, parent, flags, text, place, svg
 	let make = svg ? claimDOM.svg : claimDOM.element
 	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
-	let el = claimElementAt(holder,name,null,flags)
+	let ahead = claimAheadFor(holder,parent,place)
+	let el = claimElementAt(holder,name,null,flags,ahead)
 	if el
 		claimChildren(el)
 		claimClasses(el,flags,svg,holder.#claimKeep)
 		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
-		claimPend(holder,el) unless parent
+		claimPend(holder,el) if ahead or !parent
 	else
 		el = make(name,null,flags,text)
-		claimMissed(holder,el,"<{name}>")
+		ahead ? claimAheadMissed(holder,el,"<{name}>") : claimMissed(holder,el,"<{name}>")
 	if parent and parent.#appendChild
 		parent.#appendChild(el)
 	return el
 
 # Takes the server element of the component `name` at the cursor of `holder`.
-def claimComponentAt holder, name, parent, flags, text
+# With `ahead`, the creation call is an ahead call (see `claimAheadElement`).
+def claimComponentAt holder, name, parent, flags, text, ahead
 	let dom = claimDOM
 	if typeof name != 'string'
 		if name and name.nodeName
@@ -783,11 +1007,11 @@ def claimComponentAt holder, name, parent, flags, text
 	if typ
 		# without customized built-in elements (Safari) the component is made new
 		return null unless dom.builtins
-		el = claimElementAt(holder,typ,cmpname,flags)
+		el = claimElementAt(holder,typ,cmpname,flags,ahead)
 		# a new element of such a component has no `is` attribute
 		el.removeAttribute('is') if el
 	else
-		el = claimElementAt(holder,cmpname,null,flags)
+		el = claimElementAt(holder,cmpname,null,flags,ahead)
 	return null unless el
 
 	if claim.dev
@@ -836,12 +1060,14 @@ def claimComponent name, parent, flags, text, place
 	let make = claimDOM.component
 	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
-	let el = claimComponentAt(holder,name,parent,flags,text)
+	let ahead = claimAheadFor(holder,parent,place)
+	let el = claimComponentAt(holder,name,parent,flags,text,ahead)
 	if el
-		claimPend(holder,el) unless parent
+		claimPend(holder,el) if ahead or !parent
 		return el
 	el = make(name,parent,flags,text)
-	claimMissed(holder,el,"<{name.nodeName or name}>")
+	let want = "<{name.nodeName or name}>"
+	ahead ? claimAheadMissed(holder,el,want) : claimMissed(holder,el,want)
 	return el
 
 # Returns the reference element `name` (`<div$name>`) of `owner`. Its getter
@@ -945,6 +1171,30 @@ def claimFragment frag, parent
 # and moves the cursor of `holder` after it.
 def claimPlaceFragment frag, holder
 	let par = claimParentOf(holder)
+	if frag.#claimAhead
+		# a fragment whose creation was an ahead call: its children go to the
+		# cursor now
+		frag.#claimAhead = no
+		let items = frag.childNodes
+		let i = 0
+		while i < items.length
+			let item = items[i]
+			let node = claimPlace(holder,item)
+			if node != item
+				items[i] = node
+				frag.#textNode = node if frag.#textNode == item
+			i++
+		if frag.#end
+			claimPlace(holder,frag.#end)
+		else
+			if frag.#claimEndPending
+				frag.#claimEndPending = no
+				let ends = holder.##claimEnds
+				let k = ends ? ends.indexOf(frag) : -1
+				ends.splice(k,1) if k >= 0
+			frag.#end = claimEndComment(holder,'slot')
+		frag.parentNode = par unless holder.#isSlot
+		return frag
 	if frag.#end or frag.#claimEndPending
 		yes
 	elif frag.#isSlot and frag.##claimAt !== undefined
@@ -999,13 +1249,114 @@ def claimListEnd list, count, name
 	list.#end = claimEndComment(holder,name) unless list.#domFlags & $TAG_LAST_CHILD$
 	return yes
 
-# The fragment `item` of the keyed list `list` is complete: it takes its end
-# comment before the next item claims, also when the list has no place yet
-# (in a slot).
-def claimItemEnd list, item
-	let holder = claimHolderFor(list)
-	item.#end = claimEndComment(holder,'slot') if holder
+# The end comment `<!--{name}-->` of a list or a fragment whose creation was an
+# ahead call under `holder`: the first such server comment after the start of
+# the look-ahead that no ahead call took, or a new comment.
+def claimAheadEnd holder, name
+	let at = claimAheadStart(holder)
+	let n = at
+	while n and !(n.nodeType == 8 and n.data == name and !n.##claimReserved)
+		n = claimAfter(holder,n)
+	if n
+		claimReserve(holder,n)
+		claimPend(holder,n)
+		claim.claimed++
+		return n
+	let c = global.document.createComment(name)
+	c.##claimNew = yes
+	c.##claimBy = holder
+	claim.created++
+	claimNote('end',holder,"<!--{name}-->",at)
+	return c
+
+# The end comment of the list `list`, whose creation was an ahead call, after
+# its items (see `claimAheadEnd`).
+def claimAheadListEnd list, name
+	claimAheadEnd(claimHolderFor(list),name)
+
+# Places the list `list`, whose creation was an ahead call, at the cursor of
+# `holder`: its first `count` items, then its end comment.
+def claimPlaceList list, holder, count
+	list.#claimAhead = no
+	let items = list.childNodes
+	let i = 0
+	while i < count
+		let item = items[i]
+		let node = claimPlace(holder,item)
+		# a text of an ahead call gives its place to the server text
+		items[i] = node if node != item
+		i++
+	claimPlace(holder,list.#end) if list.#end
+	list.parentNode = claimParentOf(holder)
+	return list
+
+# Notes the fragment `frag`, whose creation was an ahead call, when it gets
+# its first child: the next node made outside it ends it (see `claimSettle`).
+def claimOpen frag
+	return if frag.#claimEndPending or frag.#end
+	let holder = claimHolderFor(frag)
+	return unless holder
+	(holder.##claimEnds ||= []).push(frag)
+	frag.#claimEndPending = yes
 	return
+
+# The child `item` that the fragment `frag`, whose creation was an ahead call,
+# places before the call that places `frag` (see `claimPlaceFragment`). A text
+# or an empty place gets a new node. With `swap`, the server node at the
+# cursor takes the place of the new node in that call; else the new node
+# replaces the server node.
+def claimAheadChild frag, item, swap
+	claimOpen(frag)
+	return item if item !== null and typeof item == 'object'
+	let doc = global.document
+	let node = (item === null or item === undefined) ? doc.createComment('') : doc.createTextNode(String(item))
+	node.##claimNew = yes
+	if swap
+		node.##claimSwap = yes
+	else
+		claim.created++
+	return node
+
+# The empty place (`<!---->`) of a dynamic tag without a value, made under
+# `parent` or for a later place under `place`. Returns null when the node is
+# not under adoption.
+def claimEmpty parent, place
+	let holder = claimHolderFor(parent or place)
+	return null unless holder
+	return claimPlace(holder,null) unless claimAheadFor(holder,parent,place)
+	let n = claimAheadStart(holder)
+	while n and (n.##claimReserved or n.nodeType == 3 or (n.nodeType == 8 and n.data == '|'))
+		n = claimAfter(holder,n)
+	if n and n.nodeType == 8 and n.data == ''
+		claimReserve(holder,n)
+		claimPend(holder,n)
+		claim.claimed++
+		return n
+	let c = global.document.createComment('')
+	c.##claimNew = yes
+	c.##claimBy = holder
+	claim.created++
+	return c
+
+# The text `text` that a method returns for a dynamic tag, for the render
+# context `ctx` of the tag, when the code places the tag later. With `swap`
+# (in an `if` branch), the call that places the tag takes the server text at
+# the cursor (see `claimPlace`). Without `swap`, the new text takes the place
+# of the server text then: the call site keeps the node that it gets. Returns
+# null when the node is not under adoption.
+def claimAheadText ctx, text, swap
+	let holder = claimHolderFor(ctx._)
+	return null unless holder
+	return claimPlace(holder,text) if holder isa ElementAt
+	let t = global.document.createTextNode(text)
+	t.##claimNew = yes
+	t.##claimBy = holder
+	if swap
+		t.##claimSwap = yes
+		t.##claimCtx = ctx
+	else
+		claim.created++
+	return t
 
 # Whether the first render of the adopted component `comp` waits for a later
 # task, because the current task has used its time budget. Its server nodes
@@ -1241,7 +1592,13 @@ claim.fragment = claimFragment
 claim.placeFragment = claimPlaceFragment
 claim.slot = claimSlot
 claim.endList = claimListEnd
-claim.endItem = claimItemEnd
+claim.aheadEnd = claimAheadListEnd
+claim.placeList = claimPlaceList
+claim.open = claimOpen
+claim.append = claimAppend
+claim.aheadChild = claimAheadChild
+claim.aheadText = claimAheadText
+claim.empty = claimEmpty
 claim.commit = claimCommit
 claim.defer = claimDefer
 claim.unit = claimUnit

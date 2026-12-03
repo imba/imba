@@ -19,9 +19,12 @@ class KeyedTagFragment < Fragment
 		array = childNodes
 		self.$ = new RenderContext(self,Symbol!)
 
-		if claim.depth and parent and parent.#claimHolder
-			# under adoption: #afterVisit takes the end comment after the items
+		if claim.depth and (!parent or parent.#claimAhead or parent.#claimHolder)
+			# under adoption: #afterVisit takes the end comment after the items.
+			# A list without a parent (in an `if` branch) or in a fragment that
+			# the code places later is placed later too (`#claimPlaceList`).
 			#claimFirst = yes
+			#claimAhead = !parent or !!parent.#claimAhead
 		elif !(f & $TAG_LAST_CHILD$)
 			#end = createComment('map')
 
@@ -41,8 +44,11 @@ class KeyedTagFragment < Fragment
 		unless #domFlags & $TAG_INITED$
 
 			self.array.push(item)
-			if #claimFirst and item.#claimPlaceIn and !item.#end
-				claim.endItem(self,item)
+			# under adoption, the list places a fragment item whose creation was
+			# an ahead call (a fragment that a method returns) now, unless the
+			# code places the list later (see `#claimPlaceList`)
+			if #claimFirst and !#claimAhead and item.#claimAhead
+				claim.place(self,item)
 			self.#appendChild(item)
 			return
 
@@ -162,13 +168,24 @@ class KeyedTagFragment < Fragment
 		parentNode = null
 
 	get #claimHolder
-		##parent..#claimHolder
+		(##parent or ##up)..#claimHolder
+
+	# Places the list at the cursor of `holder` during an adoption render.
+	def #claimPlaceList holder
+		claim.placeList(self,holder,self.array.length)
+		##parent = parentNode
+		return self
 
 	def #afterVisit index
 		unless #domFlags & $TAG_INITED$
 			#domFlags |= $TAG_INITED$
 			if #claimFirst
 				#claimFirst = no
+				if #claimAhead and #claimHolder
+					# the call that places the list places the items (`#claimPlaceList`)
+					#end = claim.aheadEnd(self,'map') unless #domFlags & $TAG_LAST_CHILD$
+					return
+				#claimAhead = no
 				if !claim.endList(self,self.array.length,'map') and !(#domFlags & $TAG_LAST_CHILD$)
 					#end = createComment('map')
 			# what if parent was not even set yet?
