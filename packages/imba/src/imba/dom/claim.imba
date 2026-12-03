@@ -801,15 +801,31 @@ def claimFinish
 		claim.early = 0
 	return
 
-# Whether the current task has used its time budget.
+# Starts the time budget of the current task. The budget is for all claim
+# work of the task, also in the renders of other code. A later task has a
+# new budget: `claimTaskEnd` runs in a later task.
+def claimBudget
+	claim.slice = global.performance.now!
+	claim.ended = no
+	later(claimTaskEnd) if claim.budget < Infinity
+	return
+
+def claimTaskEnd
+	claim.ended = yes
+	return
+
+# Whether the current task has used its time budget. The first check in a
+# later task starts the budget of that task.
 def claimOverBudget
-	claim.budget < Infinity and (global.performance.now! - claim.slice) > claim.budget
+	return no if claim.budget == Infinity
+	claimBudget! if claim.ended
+	(global.performance.now! - claim.slice) > claim.budget
 
 # Renders the parts that wait (components and render units), in tree order. A
 # task renders at least one of them, and ends when it has used its time budget.
 # The setters stay replaced for the whole task, not for each part.
 def claimDeferred
-	claim.slice = global.performance.now!
+	claimBudget!
 	claim.running = yes
 	claimPatch!
 	try
@@ -820,7 +836,9 @@ def claimDeferred
 			else
 				# the class of `c` shows at the end of its render, or at the end of
 				# this task when its commit does not render
-				c.##claimWait = no
+				if c.##claimWait
+					c.##claimWait = no
+					claim.waiting--
 				if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
 					continue
 				unless c.isConnected
@@ -849,6 +867,9 @@ def claimDeferred
 		claim.scheduled = no
 	finally
 		claim.running = no
+		# the task of the step ends here: the render of a frame can run before
+		# the message of `claimTaskEnd`, and has a new budget
+		claim.ended = yes
 		claimUnpatch!
 	claimDone!
 	return
@@ -880,8 +901,6 @@ def claimResult start
 # Renders the component `comp` the first time, in claim mode.
 def claimCommit comp
 	let outer = claim.depth == 0
-	# a render that starts outside `claimDeferred` has a new time budget
-	claim.slice = global.performance.now! if outer and !claim.running
 	claimPatch! if outer
 	let mark = claim.holders.length
 	let classMark = claim.classes.length
@@ -891,6 +910,7 @@ def claimCommit comp
 	# It mounts at the end of this render.
 	if comp.##claimWait
 		comp.##claimWait = no
+		claim.waiting--
 		claim.mounts.push(comp)
 	claim.depth++
 	claim.holders.push(comp)
@@ -1487,11 +1507,14 @@ def claimAheadText ctx, text, swap
 
 # Whether the first render of the adopted component `comp` waits for a later
 # task, because the current task has used its time budget. Its server nodes
-# and its server class stay as they are until that task.
+# and its server class stay as they are until that task. A component that
+# waits already keeps its place in the list.
 def claimDefer comp
 	return no unless claimOverBudget!
-	comp.##claimWait = yes
-	claim.deferred.push(comp)
+	unless comp.##claimWait
+		comp.##claimWait = yes
+		claim.waiting++
+		claim.deferred.push(comp)
 	return yes
 
 # A render unit (`imba.unit`) whose `fn` waits for a later task. `ctx` is the
@@ -1509,8 +1532,10 @@ class UnitWait
 def claimUnit fn
 	let ctx = renderContext.context
 	let wait = ctx and ctx.#unitWait
-	# the call site renders again before the unit ran
-	return claimRunUnit(wait,fn) if wait
+	# the call site renders again before the unit ran: past the time budget of
+	# the task, the unit keeps waiting
+	if wait
+		return claimOverBudget! ? wait.node : claimRunUnit(wait,fn)
 	# in the run of a unit, a unit at the same place (a view that returns
 	# another view) runs at once
 	return fn! if claim.depth == 0 or !ctx or claim.unitAt or !claimOverBudget!
@@ -1537,8 +1562,7 @@ def claimRunUnit wait, fn
 	let node = wait.node
 	let outer = claim.depth == 0
 	# a run that starts outside `claimDeferred` (its call site renders again)
-	# has a new time budget and replaces the setters itself
-	claim.slice = global.performance.now! if outer and !claim.running
+	# replaces the setters itself
 	claimPatch! if outer
 	let mark = claim.holders.length
 	let classMark = claim.classes.length
@@ -1613,7 +1637,7 @@ Options:
 export def adopt el, o = {}
 	claim.dev = !!o.dev
 	claim.budget = o.budget ?? Infinity
-	claim.slice = global.performance.now!
+	claimBudget!
 	let start = {claimed: claim.claimed, created: claim.created, repaired: claim.repaired, report: claim.report.length}
 
 	unless el.__F & $EL_INITED$
@@ -1654,9 +1678,11 @@ claim.mounts = []
 # adopted components whose first render waits for a later task, and units
 # that wait (`UnitWait`), in claim order
 claim.deferred = []
-# time budget of one task, in milliseconds (Infinity: no deferral)
+# the time budget of one task in milliseconds (Infinity: no deferral), the
+# start of the budget of the current task, and whether that task ended
 claim.budget = Infinity
 claim.slice = 0
+claim.ended = no
 claim.scheduled = no
 claim.running = no
 # with dev, each repair adds an entry to report

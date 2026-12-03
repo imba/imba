@@ -1,8 +1,8 @@
 # imba$stdlib=1
 
 # The state of adoption, which the DOM functions read: `depth` is above 0
-# while an adoption render runs, and `waiting` is the number of render units
-# that wait for a later task. Without `import 'imba/adopt'`, both stay 0 and
+# while an adoption render runs, and `waiting` is the number of components
+# and render units that wait for a later task. Without `import 'imba/adopt'`, both stay 0 and
 # the DOM functions do not call the claim functions. That import adds the
 # other fields and the claim functions to this object.
 export const claim = {depth: 0, waiting: 0}
