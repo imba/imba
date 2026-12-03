@@ -826,8 +826,9 @@ def claimPlaceUnder node, item
 	let holder = claimHolderFor(node)
 	holder ? claimPlace(holder,item) : null
 
-# The fragment `frag`, made under `parent`. Its children follow, so it takes
-# its end comment when the next node outside it is made.
+# The fragment `frag`, made under `parent` or placed under it later. Its
+# children follow, so it takes its end comment when the next node outside it
+# is made.
 def claimFragment frag, parent
 	let holder = claimHolderFor(parent)
 	return unless holder

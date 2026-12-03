@@ -44,7 +44,9 @@ export class Fragment
 
 # like a list
 class VirtualFragment < Fragment
-	def constructor flags, parent
+	# `place`: for a fragment without `parent`, the node that it is placed
+	# under later (the fallback content of a slot)
+	def constructor flags, parent, place
 		super
 		##up = parent
 		parentNode = null
@@ -56,16 +58,19 @@ class VirtualFragment < Fragment
 		if parent
 			claim.fragment(self,parent) if claim.depth
 			parent.#appendChild(self)
+		elif place and claim.depth
+			claim.fragment(self,place)
 
 	get #parent
 		##parent or parentNode or ##up
 
 	# A slot under adoption has its own cursor (from its start marker). Other
-	# fragments take their children from the cursor of the node they are in.
+	# fragments take their children from the cursor of the node they are in,
+	# or of the node that they are placed under later (`#claimOwner`).
 	get #claimHolder
 		if #isSlot
 			return ##claimAt === undefined ? null : self
-		(##up or ##parent)..#claimHolder
+		(##up or ##parent or #claimOwner)..#claimHolder
 
 	get #claimParent
 		#claimStart..parentNode
@@ -254,8 +259,8 @@ class VirtualFragment < Fragment
 			item.#insertInto(par,#end) if par
 			return item
 
-export def createLiveFragment bitflags, par
-	const el = new VirtualFragment(bitflags, par)
+export def createLiveFragment bitflags, par, place
+	const el = new VirtualFragment(bitflags, par, place)
 	return el
 
 export def createSlot bitflags, par

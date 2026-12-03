@@ -18189,6 +18189,9 @@ class Tag extends TagLike {
     if (isSlot) {
       // the slot is not supposed to be inserted immediately
       params[1] = "null";
+      // The fragment of the fallback content gets the node that the slot is
+      // placed under. The runtime uses it to adopt the server nodes there.
+      params[2] = fragment.tvar();
     }
 
     // A tag that is created detached (an `if` branch, a keyed list item, a
@@ -18209,6 +18212,11 @@ class Tag extends TagLike {
         place = fragment.tvar();
       }
       if (place && !this.option("reference")) params[4] = place;
+    } else if (this.option("slotted") && !isSelf && !isSlot) {
+      // The only child of a slot (its fallback content) is placed where the
+      // slot is placed.
+      place = this.option("slotPlace");
+      if (place && !this.option("reference")) params[isFragment ? 2 : 4] = place;
     }
 
     var ctor = M(
@@ -18551,7 +18559,11 @@ class Tag extends TagLike {
       } else if (isSlot && this._consumed.length == 1) {
         // single child can act as slot?
         // if it is a string we dont really want to insert it at all
-        this._consumed[0].set({ detached: true, slotted: true });
+        this._consumed[0].set({
+          detached: true,
+          slotted: true,
+          slotPlace: fragment.tvar(),
+        });
         this._consumed[0]._tvar = this.tvar();
         this._consumed[0]._parent = parent;
 
