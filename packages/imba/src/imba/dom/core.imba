@@ -1459,6 +1459,10 @@ export class Node
 				return res
 
 		else
+			# An object that is not a node gives its text
+			if !item.#insertInto
+				return #placeChild(String(item),f,prev)
+
 			return prev ? prev.#replaceWith(item,this) : item.#insertInto(this,null)
 		return
 
@@ -2038,8 +2042,11 @@ export class Element < Node
 
 		let adoptable = out.adoptable
 		let adoptId = 0
+		# the classes that the call site gave the root component of the HTML
+		let site = ''
 		if adoptable
 			out.ids = 0 if out.depth == 0
+			site = String(self.flags$ext or '').trim! if out.depth == 0 and self.dehydrate
 			# the number of a component with slot content or with references
 			# that its render reads before their place
 			if #refsBeforePlace
@@ -2063,6 +2070,8 @@ export class Element < Node
 		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + adoptId + '"' if adoptId
+			# `imba.adopt` gives these classes to the root again
+			out.html += ' data-ssr-c="' + escapeAttributeValue(site) + '"' if site
 			# a reference element that the render of its owner reads before its place
 			let ownerId = #refOwner ? out.adoptIds..get(#refOwner) : 0
 			out.html += ' data-ssr-ref="' + ownerId + '"' if ownerId
@@ -2164,7 +2173,15 @@ export class Element < Node
 		let ns = flags$ns
 		self.className = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
-	
+
+	# The class that `flag$` of a component writes. In the browser, an
+	# adoption can hold it (see `#class` in `core.web.imba`).
+	get #class
+		self.className
+
+	set #class value
+		self.className = value
+
 	def flagIf$
 		self
 

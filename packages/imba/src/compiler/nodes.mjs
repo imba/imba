@@ -16778,6 +16778,10 @@ class TagContent extends TagLike {
       return value.c(this._o);
     }
 
+    if (this.parent() instanceof TagLoopFragment) {
+      return this.loopItemJS(value);
+    }
+
     if (
       this.parent() instanceof TagSwitchFragment ||
       (this._tvar &&
@@ -16923,6 +16927,54 @@ class TagContent extends TagLike {
 
     return "(" + parts.join(",") + ")";
   }
+
+  // Compiles the value as the next item of the keyed list of the loop. The
+  // list keeps one node for each item. A call gets a render context for each
+  // item, so that the tags that it makes are kept for each item.
+  loopItemJS(value) {
+    let loop = this.parent();
+    let isCall = value instanceof Call || value instanceof BangCall;
+    let parts = [];
+
+    if (isCall) {
+      parts.push(
+        "" +
+          loop.cvar() +
+          "[" +
+          this.gsym("#getDynamicContext") +
+          "](" +
+          this.osym("$") +
+          "," +
+          loop.kvar() +
+          ")",
+      );
+    }
+
+    parts.push("" + this.vvar() + "=" + value.c(this._o));
+
+    if (isCall) {
+      parts.push("" + this.runtime().renderContext + ".context=null");
+    }
+
+    parts.push(
+      "" +
+        this.ref() +
+        this.domCall("placeItem") +
+        "(" +
+        this.vvar() +
+        "," +
+        loop.cvar() +
+        "[" +
+        this.gsym("#getContext") +
+        "](" +
+        this.osym() +
+        ")," +
+        loop.kvar() +
+        "++)",
+    );
+
+    return "(" + parts.join(",") + ")";
+  }
 }
 
 class TagFragment extends TagLike {}
@@ -17004,7 +17056,9 @@ class TagSwitchFragment extends TagLike {
           if (!STACK.tsc()) {
             item._tvar = root.getInsertVar(nr);
           }
-          item.set({ detached: true });
+          // branchItem: the branch code places the item after it made the
+          // items of the branch
+          item.set({ detached: true, branchItem: true });
           nr++;
         }
       }
@@ -18227,6 +18281,15 @@ class Tag extends TagLike {
       // slot is placed.
       place = this.option("slotPlace");
       if (place && !this.option("reference")) params[isFragment ? 2 : 4] = place;
+    } else if (
+      isFragment &&
+      params[1] == "null" &&
+      parent instanceof TagLoopFragment &&
+      parent.isKeyed()
+    ) {
+      // A fragment that is an item of a keyed list gets the list, as an
+      // element item does. The list places the item after its children.
+      params[2] = fragment.tvar();
     }
 
     var ctor = M(
@@ -18401,6 +18464,7 @@ class Tag extends TagLike {
               tagType.c() +
               "," +
               (hasDynamicTagName ? 1 : 0) +
+              (this.option("branchItem") ? ",1" : "") +
               ")) || (" +
               this.bvar() +
               "=" +
@@ -18804,6 +18868,7 @@ class Tag extends TagLike {
             tagType.c() +
             "," +
             (hasDynamicTagName ? 1 : 0) +
+            (this.option("branchItem") ? ",1" : "") +
             ")";
           add(
             "(" +

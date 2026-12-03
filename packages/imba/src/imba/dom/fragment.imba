@@ -48,21 +48,33 @@ export class Fragment
 # like a list
 class VirtualFragment < Fragment
 	# `place`: for a fragment without `parent`, the node that it is placed
-	# under later (the fallback content of a slot)
-	def constructor flags, parent, place
+	# under later (for the fallback content of a slot, the node of the slot;
+	# for an item of a keyed list, the list). `slot`: the fragment is a slot
+	# of a component.
+	def constructor flags, parent, place, slot
 		super
 		##up = parent
 		parentNode = null
 		#domFlags = flags
+		#isSlot = yes if slot
 		childNodes = []
 		# under adoption the end comment is taken from the server
 		#end = claim.depth ? null : createComment('slot')
 
 		if parent
-			claim.fragment(self,parent) if claim.depth
+			if claim.depth
+				# in a fragment that the code places later, this fragment is
+				# placed later too
+				parent.#claimAhead ? (#claimAhead = yes) : claim.fragment(self,parent)
 			parent.#appendChild(self)
-		elif place and claim.depth
-			claim.fragment(self,place)
+		elif claim.depth and !slot
+			if place and !place.#claimAhead
+				claim.fragment(self,place)
+			else
+				# a fragment that the code places after it made the children (in
+				# an `if` branch, from a method, or in a list that is placed later)
+				#claimAhead = yes
+				#claimOwner = place if place
 
 	get #parent
 		##parent or parentNode or ##up
@@ -115,6 +127,10 @@ class VirtualFragment < Fragment
 		childNodes.push(child)
 
 	def #appendChild child
+		if claim.depth
+			# the code appends the children in order, unless the code places
+			# this fragment later
+			#claimAhead ? claim.open(self) : claim.append(self,child)
 		if parentNode
 			child.#insertInto(parentNode,#end)
 		else
@@ -148,11 +164,13 @@ class VirtualFragment < Fragment
 		return newnode
 
 	def #insertInto parent, before
-		if claim.depth and !#end and parent.##claimAt !== undefined
-			if #claimEndPending
-				parentNode = parent
-				return self
-			return #claimPlaceIn(parent)
+		if claim.depth and parent.##claimAt !== undefined
+			return #claimPlaceIn(parent) if #claimAhead
+			unless #end
+				if #claimEndPending
+					parentNode = parent
+					return self
+				return #claimPlaceIn(parent)
 
 		#end ||= createComment('slot')
 		let prev = parentNode
@@ -202,8 +220,13 @@ class VirtualFragment < Fragment
 		self
 
 	def #placeChild item, f, prev
+		# An object that is not a node gives its text, as in an element
+		if item and typeof item == 'object' and !item.#insertInto
+			item = String(item)
+
 		if claim.depth and prev === undefined and #claimHolder
-			let node = claim.place(self,item)
+			# a call without `f` places a static child and does not keep the node
+			let node = #claimAhead ? claim.aheadChild(self,item,f === undefined) : claim.place(self,item)
 			childNodes.push(node)
 			return node
 
@@ -267,8 +290,7 @@ export def createLiveFragment bitflags, par, place
 	return el
 
 export def createSlot bitflags, par
-	const el = new VirtualFragment(bitflags, null)
-	el.#isSlot = yes
+	const el = new VirtualFragment(bitflags, null, null, yes)
 	el.##up = par
 	# el.setup$(bitflags, options)
 	# el.##up = par if par

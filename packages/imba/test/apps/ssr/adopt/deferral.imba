@@ -3,7 +3,7 @@
 # the server HTML of the case `course-big`.
 import {adopt} from 'imba/adopt'
 import {setState,newRoot,caseHTML,runElement} from './cases.imba'
-import {startCounting,stopCounting,created,ser,difference,allNodes,frame,trapErrors,adoptAndWait} from './helpers.imba'
+import {startCounting,stopCounting,created,ser,difference,allNodes,frame,watchClasses,trapErrors,adoptAndWait} from './helpers.imba'
 
 # The runs: the id of the element of the run, the budget in milliseconds, and
 # whether the root renders again before the later tasks. That render renders
@@ -42,6 +42,7 @@ def deferral id, budget, render
 		# except the render of the run with `render`.
 		await imba.commit!
 		let before = allNodes(root)
+		let classes = watchClasses(global.document.body)
 		startCounting!
 		let ended = adoptAndWait(adopt,root,{dev: yes, budget: budget})
 		let lessons = Array.from(root.querySelectorAll('a-lesson'))
@@ -59,6 +60,7 @@ def deferral id, budget, render
 		res.created = created!
 		res.total = before.length
 		res.kept = before.filter(do $1.isConnected and root.contains($1)).length
+		res.classWrites = classes.end(new Set(before))
 		setState('course-big')
 		imba.mount(newRoot(c),fresh)
 		res.difference = difference(ser(app),ser(fresh))
@@ -113,6 +115,10 @@ for [id,budget,render] in RUNS
 		test "the page equals a client render after an update" do
 			let r = await result(id,budget,render)
 			eq r.differenceAfter, null
+
+		test "a kept element gets a class write only when its class names change" do
+			let r = await result(id,budget,render)
+			eq r.classWrites.examples, []
 
 		test "the run has no error" do
 			let r = await result(id,budget,render)
