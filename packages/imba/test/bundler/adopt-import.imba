@@ -26,9 +26,10 @@ def check name, cb
 
 # The modules in the browser bundle that `imba build` makes for an app with
 # the code `code`. A bundle that is not minified has a comment with the path
-# of each module, relative to the folder of the build.
+# of each module, relative to the real path of the build folder (on macOS,
+# `os.tmpdir()` is a symbolic link).
 def bundledFiles code
-	let dir = nfs.mkdtempSync(np.join(os.tmpdir!,'imba-adopt-'))
+	let dir = nfs.realpathSync(nfs.mkdtempSync(np.join(os.tmpdir!,'imba-adopt-')))
 	try
 		nfs.writeFileSync(np.join(dir,'app.imba'),code)
 		let env = Object.assign({},process.env,{IMBA_CACHEDIR: np.join(dir,'cache')})
