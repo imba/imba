@@ -112,8 +112,8 @@ export default class Bundle < Component
 	# `stages`: yes gives 8 ms, a number gives that budget), or null.
 	get stageBudget
 		let value = o.stages
-		return null if value == null or value === no or value == 'false'
-		return 8 if value === yes or value == 'true'
+		return null if value == null or value === no
+		return 8 if value === yes
 		let ms = Number(value)
 		ms >= 0 ? ms : null
 

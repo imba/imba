@@ -7,7 +7,8 @@
 // A second build of the same app sets `splitting: true` for nodeweb bundles:
 // then the dynamic imports load chunks, as in a browser, and a module in a
 // shared chunk runs before the first import of the entry (a limit of
-// esbuild). Two bundles that write one file with different
+// esbuild). A third build turns the chunks off with the flag
+// `--nodeweb.splitting false`. Two bundles that write one file with different
 // contents must stop the build. Two bundles that write one file with equal
 // contents must also build again in watch mode.
 // Run via `npm run test-bundler` (also part of CI).
@@ -123,9 +124,11 @@ function write(folder, files) {
 }
 
 const split = path.join(dir, 'split')
+const flagged = path.join(dir, 'flagged')
 const splitApp = { ...app, 'imbaconfig.json': JSON.stringify({ options: { ...options, nodeweb: { splitting: true } } }) }
 write(dir, app)
 write(split, splitApp)
+write(flagged, splitApp)
 write(path.join(dir, 'collide'), collide)
 write(path.join(dir, 'twice'), twice)
 
@@ -267,6 +270,15 @@ test('with splitting, a module in a shared chunk runs before the first import of
 	// (esbuild issue 399). reads-env.js is in a shared chunk, and env.js is
 	// in the entry file.
 	assert.strictEqual(chunked.seen, 'missing')
+})
+
+test('the flag --nodeweb.splitting false gives one file, also when imbaconfig.json sets splitting: true', () => {
+	const res = build(flagged, '--nodeweb.splitting', 'false')
+	assert.strictEqual(res.status, 0, 'build failed: ' + res.stdout + res.stderr)
+	const flaggedOut = path.join(flagged, 'out')
+	assert.ok(!fs.existsSync(path.join(flaggedOut, 'assets', 'chunks')), 'chunks of the nodeweb bundle: ' + find(path.join(flaggedOut, 'assets'), /\.m?js$/))
+	const server = run(flaggedOut, path.join(flaggedOut, 'server.js'))
+	assert.strictEqual(run(flaggedOut, server.render).seen, 'yes')
 })
 
 test('a build stops when two bundles write one file with different contents', () => {
