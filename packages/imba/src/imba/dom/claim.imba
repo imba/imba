@@ -834,22 +834,7 @@ def claimDeferred
 			if c isa UnitWait
 				claimUnitTask(c)
 			else
-				# the class of `c` shows at the end of its render, or at the end of
-				# this task when its commit does not render
-				if c.##claimWait
-					c.##claimWait = no
-					claim.waiting--
-				if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
-					continue
-				unless c.isConnected
-					claimRelease(c)
-					continue
-				claim.mounts.push(c)
-				try
-					c.commit!
-				catch e
-					# the server nodes of `c` stay; the next parts go on
-					global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+				claimRenderWaiting(c)
 			if claim.deferred.length and claimOverBudget!
 				claimEndClasses(0,null,yes)
 				claimMount! if claim.mounts.length
@@ -874,10 +859,66 @@ def claimDeferred
 	claimDone!
 	return
 
-# Calls the `done` functions of the adoptions when no part waits and no claim
-# render runs.
+# Renders the waiting component `c` the first time, in a step or for an event
+# (`claimAround`). Its class shows at the end of its render, or at the end of
+# the step when its commit does not render.
+def claimRenderWaiting c
+	if c.##claimWait
+		c.##claimWait = no
+		claim.waiting--
+	return if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
+	unless c.isConnected
+		claimRelease(c)
+		return
+	claim.mounts.push(c)
+	try
+		c.commit!
+	catch e
+		# the server nodes of `c` stay; the next parts go on
+		global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+	return
+
+# The events whose target makes the waiting parts around it render at once.
+const TARGET_EVENTS = ['pointerdown','mousedown','touchstart','click','auxclick','dblclick','contextmenu','keydown','beforeinput','focus','focusin','dragstart','submit']
+
+# Adds or removes the listeners for `TARGET_EVENTS` on `window`. They listen
+# in the capture phase, so they run before the listeners of the page nodes.
+def claimListen on
+	return if claim.listening == on
+	claim.listening = on
+	for type in TARGET_EVENTS
+		if on
+			global.window.addEventListener(type,claimAround,{capture: yes, passive: yes})
+		else
+			global.window.removeEventListener(type,claimAround,{capture: yes})
+	return
+
+# Renders at once the waiting parts that contain the target of the event `e`,
+# outer part first, so that the handlers of their render get the event. The
+# parts mount before the event goes on.
+def claimAround e
+	let part
+	while part = claimOuterWait(e.target)
+		let wait = part.##claimWait
+		wait isa UnitWait ? claimUnitTask(wait) : claimRenderWaiting(part)
+	return
+
+# The outermost waiting part that contains `node`: a component, or the server
+# element of a unit.
+def claimOuterWait node
+	let part = null
+	while node
+		part = node if node.##claimWait
+		node = node.parentNode
+	return part
+
+# Ends the adoption when no part waits and the claim does not replace the
+# setters any more: removes the listeners of `claimListen`, and calls the
+# functions of the option `done` of `adopt`.
 def claimDone
-	return if claim.depth or claim.running or claim.deferred.length or !claim.done.length
+	return if claim.depth or claim.running or claim.deferred.length
+	claimListen(no)
+	return unless claim.done.length
 	let list = claim.done
 	claim.done = []
 	for fn in list
@@ -1550,7 +1591,8 @@ def claimUnit fn
 	# `node` keeps its server class until the unit ran. The classes that its
 	# call site and other code write go into the held class, as for a new element.
 	claimHoldClass(node,'')
-	node.##claimWait = yes
+	# `claimAround` finds the waiting unit from its element
+	node.##claimWait = wait
 	return node
 
 # Calls `fn` for the waiting unit `wait` in claim mode: the view root takes
@@ -1639,6 +1681,8 @@ export def adopt el, o = {}
 	claim.budget = o.budget ?? Infinity
 	claimBudget!
 	let start = {claimed: claim.claimed, created: claim.created, repaired: claim.repaired, report: claim.report.length}
+	# while parts wait, an event renders the parts around its target at once
+	claimListen(yes) if claim.budget < Infinity
 
 	unless el.__F & $EL_INITED$
 		openCursor(el)
@@ -1685,6 +1729,8 @@ claim.slice = 0
 claim.ended = no
 claim.scheduled = no
 claim.running = no
+# whether the listeners of `claimListen` are on `window`
+claim.listening = no
 # with dev, each repair adds an entry to report
 claim.dev = no
 claim.report = []
@@ -1741,6 +1787,7 @@ claim.commit = claimCommit
 claim.defer = claimDefer
 claim.holdClasses = claimHoldClasses
 claim.unit = claimUnit
+claim.around = claimAround
 
 let instance = global.imba ||= {}
 instance.adopt = adopt

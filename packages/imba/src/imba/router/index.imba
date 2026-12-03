@@ -10,6 +10,7 @@ import {Request} from './request'
 import {RootRoute} from './route'
 import {commit,scheduler} from '../scheduler'
 import {proxy} from '../utils'
+import {claim} from '../dom/claim-state'
 import {Queue} from '../queue'
 
 
@@ -226,6 +227,10 @@ export class Router < EventEmitter
 
 	def onclick e
 		return if e.metaKey or e.altKey
+
+		# During an adoption, the waiting parts around the target render first,
+		# so that the click handlers of their render run before `onclicklink`.
+		claim.around(e) if claim.waiting
 
 		let a = null
 		let r = null
