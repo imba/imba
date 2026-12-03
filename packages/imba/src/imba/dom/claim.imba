@@ -309,18 +309,25 @@ def claimPlace holder, item
 	item.##claimUnplaced = no if item.##claimUnplaced
 	if item.parentNode and item.parentNode == par
 		# claimed: already in place
-		return item
+		return claimPlaced(item,par)
 
 	if item.#claimPlaceIn
 		return item.#claimPlaceIn(holder)
 
 	# A node from `claimMissed`: it replaces its server node (the repair is
 	# noted already)
-	return item if par and claimInsert(item,par)
+	return claimPlaced(item,par) if par and claimInsert(item,par)
 
 	# A node from elsewhere: it takes the place of the server node at the cursor
 	claimReplace(holder,item,at,'element')
-	return item
+	return claimPlaced(item,par)
+
+# Returns `node`, which claimPlace has put in `par`. In a client render,
+# `#placeChild` calls `#insertInto` of each element that it places, and an
+# element can replace that method (`ease` does). claimPlace calls it too.
+def claimPlaced node, par
+	node.#insertInto(par) if par and node isa global.Element
+	return node
 
 # Puts `node` at the cursor of `holder`, in place of the server node `old`.
 def claimReplace holder, node, old, kind
