@@ -735,6 +735,7 @@ Object.assign(claimDOM,{
 	svg: makeSVGElement
 	component: makeComponent
 	constructors: CustomTagConstructors
+	types: CUSTOM_TYPES
 	names: CustomTagToElementNames
 	builtins: supportsCustomizedBuiltInElements
 })

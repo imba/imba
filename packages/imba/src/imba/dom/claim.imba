@@ -699,6 +699,10 @@ def claimComponentAt holder, name, parent, flags, text
 	el.##parent = parent
 	unless el.__F & $EL_INITED$
 		el.##claimAt = el.firstChild
+		# a component goes in the holders when its first render starts
+		# (`claimCommit`); an element with a plain tag name (`<{'div'}>`)
+		# does not render
+		claim.holders.push(el) unless dom.types[name]
 		el.#__init__!
 		el.##inited!
 	if el.__F & $EL_RENDERED$ and el.setup
