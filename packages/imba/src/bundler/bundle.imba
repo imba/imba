@@ -158,6 +158,61 @@ export default class Bundle < Component
 			url = baseurl + url
 		return  url
 
+	# The specifier by which the ES module of the output `asset` imports the
+	# file of the output `target`
+	def specifierFor asset, target
+		let path = np.relative(np.dirname(asset.fullpath),target.fullpath).split(np.sep).join('/')
+		path.startsWith('../') ? path : "./{path}"
+
+	###
+	Gives the text `body` of the output `asset` for node with a relative path
+	in place of the url of each chunk that the output imports, because node
+	does not load a module by its url. Moves the columns of the source map of
+	the output to match. `outs` has the outputs by path.
+	###
+	def importChunksByPath asset, body, outs
+		let specs = {}
+		for chunk in asset.#chunks
+			specs[JSON.stringify(urlForOutputPath(chunk.fullpath))] = JSON.stringify(specifierFor(asset,chunk))
+
+		let found = []
+		for own url,spec of specs
+			let i = body.indexOf(url)
+			while i >= 0
+				found.push([i,url,spec])
+				i = body.indexOf(url,i + url.length)
+		found.sort do $1[0] - $2[0]
+
+		# [line, column, length, change of length] of each url in the text
+		let edits = []
+		let text = ''
+		let last = 0
+		let line = 0
+		let lineStart = 0
+		let newline = body.indexOf('\n')
+		for [start,url,spec] in found
+			while newline >= 0 and newline < start
+				line++
+				lineStart = newline + 1
+				newline = body.indexOf('\n',lineStart)
+			edits.push([line,start - lineStart,url.length,spec.length - url.length])
+			text += body.slice(last,start) + spec
+			last = start + url.length
+		text += body.slice(last)
+
+		let map = outs[asset.path + '.map']
+		if map and edits.length
+			let json = JSON.parse(map.#text or map.#file.text)
+			let lines = smc.decode(json.mappings)
+			# Start with the last edit. An edit moves only the segments after it,
+			# so the move does not change which segments come after an earlier edit.
+			for [row,column,length,change] in edits.reverse!
+				for segment in (lines[row] or [])
+					segment[0] += change if segment[0] >= column + length
+			json.mappings = smc.encode(lines)
+			map.#text = map.#contents = JSON.stringify(json)
+		return text
+
 	# optional prefix prepended to all asset url references
 	get baseurl
 		# TODO use base instead of baseurl
@@ -1431,6 +1486,9 @@ export default class Bundle < Component
 			if output.public
 				output.url = urlForOutputPath(output.path)
 
+			# The outputs of a node bundle with chunks share one head (see write)
+			output.#split = yes if o.splitting and !output.public
+
 			output.type ??= (np.extname(path) or '').slice(1)
 
 			let inputs = []
@@ -1466,6 +1524,12 @@ export default class Bundle < Component
 					input.#csschunk = found[input.path]
 
 				output.#ordered = yes
+
+			# esbuild writes the import of a chunk as its url, also in an output for
+			# node. Keep the chunks, so that write can give node a path in place of
+			# each url.
+			if output.imports and !output.public
+				output.#chunks = output.imports.filter(do $1.kind == 'import-statement' or $1.kind == 'dynamic-import').map(do outs[$1.path]).filter(do $1)
 
 			if output.imports
 				output.imports = output.imports.map do
@@ -1705,6 +1769,34 @@ export default class Bundle < Component
 				entry.imports = imports
 
 		log.ts "resolved public paths"
+
+		# The head of an output for node sets the globals that the Imba runtime
+		# reads: the manifest and the paths of the assets.
+		let parts = ["globalThis.IMBA_MANIFEST={JSON.stringify(entryManifest)}","globalThis.IMBA_ASSETS_PATH='{assetsDir}'"]
+		if staticFilesPath and program.tmpdir
+			parts.push("globalThis.IMBA_STATICDIR='{staticFilesPath}'")
+		let nodeHead = parts.join(';') + ';'
+
+		# A node bundle with chunks has its head in a module of its own, and each
+		# output of the bundle imports that module first. So the head runs one
+		# time, before the code of the bundle, and no chunk has a copy of the
+		# manifest. Only ES modules have chunks.
+		let headModule = null
+		if assets.some(do $1.#split and ($1.type == 'js' or $1.type == 'mjs'))
+			let hash = createHash(nodeHead)
+			let fullpath = np.resolve(fs.cwd,esoptions.outdir,assetsDir,"head.{hash}.mjs")
+			headModule = {
+				#type: 'output'
+				_: 'output'
+				type: 'mjs'
+				public: no
+				path: np.relative(fs.cwd,fullpath)
+				fullpath: fullpath
+				hash: hash
+				virtual: no
+				#contents: nodeHead
+			}
+
 		# rewrite assets in html files
 		for asset in assets
 			# go through html files, convert them back to html and replace path references
@@ -1730,11 +1822,9 @@ export default class Bundle < Component
 					asset.hash ||= createHash(body)
 
 				if !asset.public
-					# should probably use process.env for this instead
-					let parts = ["globalThis.IMBA_MANIFEST={JSON.stringify(entryManifest)}","globalThis.IMBA_ASSETS_PATH='{assetsDir}'"]
-					if staticFilesPath and program.tmpdir
-						parts.push("globalThis.IMBA_STATICDIR='{staticFilesPath}'")
-					head = parts.join(';') + ';'
+					if asset.#chunks..length
+						body = importChunksByPath(asset,body,outs)
+					head = asset.#split ? "import {JSON.stringify(specifierFor(asset,headModule))};" : nodeHead
 
 				if asset.public and hmr?
 					head = "(globalThis.IMBA_LOADED || (globalThis.IMBA_LOADED=\{\}))['{asset.url}']=true;"
@@ -1749,6 +1839,7 @@ export default class Bundle < Component
 
 				asset.#text = asset.#contents = body
 
+		assets.push(headModule) if headModule
 		log.ts "injected head in assets"
 
 		for asset in assets
