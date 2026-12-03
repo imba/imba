@@ -493,9 +493,9 @@ def claimFinish
 def claimOverBudget
 	claim.budget < Infinity and (global.performance.now! - claim.slice) > claim.budget
 
-# Renders the components that wait, in tree order. A task renders at least one
-# of them, and ends when it has used its time budget.
-# The setters stay replaced for the whole task, not for each component.
+# Renders the parts that wait (components and render units), in tree order. A
+# task renders at least one of them, and ends when it has used its time budget.
+# The setters stay replaced for the whole task, not for each part.
 def claimDeferred
 	claim.slice = global.performance.now!
 	claim.running = yes
@@ -505,18 +505,18 @@ def claimDeferred
 			let c = claim.deferred.shift!
 			if c isa UnitWait
 				claimUnitTask(c)
-				continue
-			if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
-				continue
-			unless c.isConnected
-				claimRelease(c)
-				continue
-			claim.mounts.push(c)
-			try
-				c.commit!
-			catch e
-				# the server nodes of `c` stay; the next components go on
-				global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+			else
+				if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
+					continue
+				unless c.isConnected
+					claimRelease(c)
+					continue
+				claim.mounts.push(c)
+				try
+					c.commit!
+				catch e
+					# the server nodes of `c` stay; the next parts go on
+					global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
 			if claim.deferred.length and claimOverBudget!
 				claimMount! if claim.mounts.length
 				global.setTimeout(claimDeferred,0)

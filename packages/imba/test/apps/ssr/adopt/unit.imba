@@ -16,9 +16,15 @@ class Item
 		S.viewHits++
 
 	# The view `kind`. This method has no tags, so the view method takes the
-	# render context of the call site.
+	# render context of the call site. It also counts the tasks that call a
+	# view: the first call of a task adds one, and a microtask at the end of
+	# that task ends it.
 	def view kind
 		S.calls++
+		unless S.inTask
+			S.inTask = yes
+			S.tasks++
+			global.queueMicrotask(do S.inTask = no)
 		self[kind]!
 
 	def page
@@ -30,7 +36,7 @@ class Item
 		<li.row .active=S.active> title
 
 def reset
-	Object.assign(S,{hits: 0, viewHits: 0, calls: 0, on: yes, active: yes})
+	Object.assign(S,{hits: 0, viewHits: 0, calls: 0, tasks: 0, inTask: no, on: yes, active: yes})
 	S.items = [new Item(1,'One'), new Item(2,'Two'), new Item(3,'Three')]
 	S.item = new Item(9,'Nine')
 	return S
@@ -104,6 +110,7 @@ def runUnits id, name, budget
 		let result = await ended
 		# the view calls of the adoption (a later commit can render the root again)
 		res.calls = S.calls
+		res.tasks = S.tasks
 		await frame!
 		stopCounting!
 		res.kinds = result.report.map(do $1.kind)
@@ -152,6 +159,10 @@ for [id,name,budget,units] in RUNS
 			test "the later tasks of the adoption call each view one time" do
 				let r = await result(id,name,budget)
 				eq r.calls, units
+
+			test "each later task of the adoption runs one unit" do
+				let r = await result(id,name,budget)
+				eq r.tasks, units
 
 		test "the adoption keeps each server node and makes no node" do
 			let r = await result(id,name,budget)
