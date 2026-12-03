@@ -14,6 +14,7 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const imba = path.resolve(__dirname, '..', '..', 'bin', 'imba')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'imba-page-css-')))
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
 
 // The tags of the pages, for both bundles
 const card = `tag page-card
@@ -101,8 +102,6 @@ test('the rule index is in the output folder, and not in the public folder', () 
 	assert.ok(!path.relative(path.join(dir, 'out'), rules).startsWith('..'), 'the rule index is not in the output folder: ' + rules)
 	assert.ok(path.relative(path.join(dir, 'out', 'public'), rules).startsWith('..'), 'the rule index is in the public folder: ' + rules)
 })
-
-fs.rmSync(dir, { recursive: true, force: true })
 
 if (failed) {
 	console.error(failed + ' test(s) failed')

@@ -123,6 +123,26 @@ var IMBA_FIELD_TARGET_KEY_PREFIX = "_$INTERNAL$_imbaFieldTarget";
 
 var CONTEXT = {};
 
+// Global functions and methods that schedule work for a later task or
+// microtask (see Call.schedulingName)
+var SCHEDULING_GLOBALS = new Set([
+  "setTimeout",
+  "setInterval",
+  "setImmediate",
+  "requestAnimationFrame",
+  "requestIdleCallback",
+  "queueMicrotask",
+]);
+var SCHEDULING_METHODS = new Set([
+  "then",
+  "catch",
+  "finally",
+  "addEventListener",
+  "postTask",
+]);
+// The names of the global object
+var GLOBAL_OBJECTS = new Set(["window", "globalThis", "global", "self"]);
+
 var GLOBAL_INTERFACES = {
   Array: { interface: "ArrayConstructor" },
   Number: { interface: "NumberConstructor", thistype: "number" },
@@ -13113,7 +13133,52 @@ class Call extends Node {
       let bang = this.option("keyword");
       this._args.setEnds(bang, bang);
     }
+
+    // The bundler sets this option for the modules of a build with stages.
+    if (STACK.option("stages") && STACK.closure() == STACK.ROOT) {
+      let name = this.schedulingName();
+      if (name) {
+        this.warn(
+          `${name}() at the top level of a module schedules work. In a build with stages, the work can run before later modules run. Start it from the app entry.`,
+          { loc: this._callee },
+        );
+      }
+    }
     return this;
+  }
+
+  // The name of the function that this call uses to schedule work, such as
+  // setTimeout or then, or null.
+  schedulingName() {
+    // A name that is not a local variable
+    let global = function (node, names) {
+      if (!(node instanceof VarOrAccess)) {
+        return null;
+      }
+      let name = node._identifier.symbol();
+      let local = node._variable && !node._variable.isGlobal();
+      return !local && names.has(name) ? name : null;
+    };
+    let callee = this._callee;
+    // A dynamic import evaluates the modules that it loads in a later task. A
+    // module that awaits the import waits until those modules have run.
+    if (callee.isGlobal("import")) {
+      return this._asset || STACK.up(Await) ? null : "import";
+    }
+    if (callee instanceof Access && callee._right instanceof Identifier) {
+      let name = callee._right.symbol();
+      if (SCHEDULING_METHODS.has(name)) {
+        return name;
+      }
+      // At the top level, self is the global object
+      let left = callee._left;
+      let onGlobal =
+        left instanceof Self ||
+        left instanceof ScopeContext ||
+        global(left, GLOBAL_OBJECTS);
+      return SCHEDULING_GLOBALS.has(name) && onGlobal ? name : null;
+    }
+    return global(callee, SCHEDULING_GLOBALS);
   }
 
   addBlock(block) {

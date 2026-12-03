@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const imba = path.resolve(__dirname, '..', '..', 'bin', 'imba')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'imba-nested-outputs-')))
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
 
 // A PNG of 1×1 pixel
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
@@ -89,8 +90,6 @@ test('a node bundle next to a nodeweb bundle reads the env of its process', () =
 test('a node bundle whose config banner declares require runs', () => {
 	assert.strictEqual(run(server.job).fs, 'function')
 })
-
-fs.rmSync(dir, { recursive: true, force: true })
 
 if (failed) {
 	console.error(failed + ' test(s) failed')
