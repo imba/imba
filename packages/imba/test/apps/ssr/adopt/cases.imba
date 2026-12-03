@@ -856,6 +856,137 @@ tag a-outside
 
 add 'outside', 'a-outside', (do {name: 'Ada'}), (do S.name = 'Eve')
 
+# Content that `renderHTML` sets from a source text. The server writes the
+# hash of the source in `data-ssr-s`. The browser keeps the server nodes when
+# it sets the same source, and does not call the render function. In the
+# browser, the setter changes the links after the call, also the server links.
+def renderSource source
+	S.sourceRenders++
+	return '' unless source
+	let html = source.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\[(.+?)\]\((.+?)\)/g,'<a href="$2">$1</a>')
+	return "<p>{html}</p>"
+
+extend class Element
+	set srcmd value
+		if #srcmd =? value
+			renderHTML(value,renderSource,'case-md')
+			# the server DOM does not query elements
+			if $web$
+				for a in querySelectorAll('a')
+					a.target = '_blank'
+
+tag a-sources
+	def render
+		<self>
+			<article.src srcmd=S.src>
+			<div.none srcmd=S.none>
+			<p.after> "after {S.label}"
+
+const SRC = 'Learn **Imba** with [the docs](/docs).'
+
+# The server HTML of an `<article.src>` whose content a server sets with
+# `innerHTML=`. The server writes the hash of that HTML.
+export def innerHTMLArticle html
+	let el = <article.src>
+	el.innerHTML = html
+	writeHTML(el,adoptable: yes).html
+
+add 'sources', 'a-sources', (do {src: SRC, none: '', label: 'Ada', sourceRenders: 0}), do
+	S.label = 'Eve'
+	S.src = SRC + ' **new**'
+
+# Elements with `ease` that the server HTML shows: a component with
+# `<self ease>`, an element in a branch, a tag that a method returns, and the
+# items of a keyed list and of a list without keys. The update adds an
+# element and a component with `ease`. A card writes the calls of its enter
+# hooks to S.hooks, and the root writes each enter event to S.events.
+
+# The run (`app` or `fresh`) that holds `el`
+def rootOf el
+	el.closest('[data-root]')..dataset.root or 'out'
+
+# The name of an element with `ease` in S.events
+def easeName el
+	return "card {el.data}" if el.localName == 'a-ease-card'
+	let kind = ['tip','badge','item','idx','more'].find do el.classList.contains($1)
+	return "{kind} {el.textContent}" if kind == 'item' or kind == 'idx'
+	return kind
+
+tag a-ease-card
+	css o:1 @off:0 ease:400ms
+	def transition-in-init t
+		S.hooks.push("{data} init {rootOf(self)}")
+	def transition-in t
+		S.hooks.push("{data} in {rootOf(self)}")
+	def transition-in-end t
+		S.hooks.push("{data} end {rootOf(self)}")
+	def render
+		<self ease> <span> "card {data} {S.label}"
+
+tag a-eased
+	css .tip, .badge, .item, .idx, .more o:1 @off:0 ease:400ms
+	def badge
+		<b.badge ease> "badge {S.label}"
+	def entered e
+		S.events.push("{easeName(e.target)} {e.type} {rootOf(e.target)}")
+	def render
+		<self @in=entered @inend=entered>
+			<a-ease-card data='one'>
+			if S.open
+				<p.tip ease> "tip {S.label}"
+			<(badge!)>
+			<ul> for item in S.items
+				<li.item key=item ease> item
+			<ol> for item in S.items
+				<li.idx ease> item
+			if S.more
+				<p.more ease> "more {S.label}"
+				<a-ease-card data='two'>
+
+add 'eased', 'a-eased', (do {label: 'Ada', open: yes, items: ['x','y'], more: no, hooks: [], events: []}), do
+	S.label = 'Eve'
+	S.more = yes
+
+# The label of an element with `ease` in the checks of case `eased`
+def easeLabel el
+	return "card {el.data}" if el.localName == 'a-ease-card'
+	let kind = ['tip','badge','item','idx','more'].find do el.classList.contains($1)
+	"{el.localName}.{kind}"
+
+# The state of case `eased` in `app`: the animations that are not in
+# `before`, the opacity of each element with `ease`, the calls of the enter
+# hooks of the cards, and the enter events.
+def easeState app, before
+	{
+		hooks: S.hooks.slice!
+		events: S.events.slice!
+		anims: global.document.getAnimations!.filter(do(a) !before.has(a) and a.effect..target and app.contains(a.effect.target)).map(do(a) "{easeLabel(a.effect.target)} {a.transitionProperty}")
+		opacity: Array.from(app.querySelectorAll('._ease_')).map(do(el) "{easeLabel(el)} {global.getComputedStyle(el).opacity}")
+	}
+
+# The elements with `ease` of the server HTML of case `eased`
+const EASED = ['badge','card one','idx x','idx y','item x','item y','tip']
+
+# Returns the names of the checks of case `eased` that fail for the result
+# `r` of `runCase`. The adoption starts no animation, and each element with
+# `ease` is at its end opacity. Each one has one `in` and one `inend` event,
+# as in a client render, and the card has its three enter hooks. After the
+# update, the new elements enter with their transition, and no element of
+# the adoption enters again.
+export def easeFaults r
+	let e = r.ease
+	let a = r.easeAfter
+	let appEvents = do(s) s.events.filter(do $1.endsWith(' app')).map(do $1.slice(0,-4))
+	let fails = []
+	fails.push('animations') if e.anims.length
+	fails.push('opacity') unless e.opacity.length == EASED.length and e.opacity.every(do $1.endsWith(' 1'))
+	fails.push('events') unless appEvents(e).sort!.join! == EASED.flatMap(do [$1 + ' in',$1 + ' inend']).sort!.join!
+	fails.push('hooks') unless e.hooks.join! == 'one init app,one in app,one end app'
+	fails.push('events after the update') unless appEvents(a).filter(do $1.endsWith(' in')).sort!.join! == 'card two in,more in'
+	fails.push('animations after the update') unless a.anims.includes('p.more opacity') and a.anims.includes('card two opacity')
+	fails.push('hooks after the update') unless a.hooks.includes('two in app')
+	return fails
+
 # ---------------------------------------------------------------------------
 
 # An `if` branch with one element at the end of its parent, and an `if`
@@ -944,6 +1075,7 @@ export def runCase id, name
 		let moves = new global.MutationObserver(do yes)
 		moves.observe(global.document.body,childList: yes, subtree: yes)
 		let classes = watchClasses(global.document.body)
+		let animsBefore = name == 'eased' ? new Set(global.document.getAnimations!) : null
 		let result = null
 		startCounting!
 		adopt(root,dev: yes, done: do(r) result = r)
@@ -964,6 +1096,9 @@ export def runCase id, name
 		res.total = before.length
 		res.kept = before.filter(do $1.isConnected and root.contains($1)).length
 		res.mounted = root.mounted?
+		# the calls of the render function of `renderHTML` (case `sources`)
+		res.sourceRenders = S.sourceRenders
+		res.ease = easeState(app,animsBefore) if name == 'eased'
 		# the nodes that the adoption added, in the root and outside it (the
 		# content of teleports)
 		let added = allNodes(global.document.body).filter(do !bodyBefore.has($1))
@@ -976,6 +1111,9 @@ export def runCase id, name
 		# a new client render with the same state
 		setState(name)
 		imba.mount(newRoot(c),fresh)
+		# the elements with `ease` of the client render enter when the render
+		# places them, and their enter ends in a promise callback
+		await frame! if name == 'eased'
 		res.mounts = {adopted: mountsAdopted, fresh: S.mounts.slice!}
 		res.adopted = ser(app)
 		res.expected = ser(fresh)
@@ -996,6 +1134,7 @@ export def runCase id, name
 		await frame!
 		stopCounting!
 		res.updateCreated = created!
+		res.easeAfter = easeState(app,animsBefore) if name == 'eased'
 		res.adoptedAfter = ser(app)
 		res.expectedAfter = ser(fresh)
 		res.copiesAfter = copies! if name == 'teleports'

@@ -2,7 +2,7 @@
 # the browser keeps the server nodes, and the page equals a client render.
 # The test runner loads `imba/adopt` for a page that imports it.
 import 'imba/adopt'
-import {CASES,caseHTML,runElement,runCase} from './cases.imba'
+import {CASES,caseHTML,runElement,runCase,easeFaults} from './cases.imba'
 import {difference,plural} from './helpers.imba'
 
 # The cases with effects on the whole document have their own page.
@@ -87,6 +87,17 @@ for c in CASES
 		test "the run has no error" do
 			let r = await result(name)
 			eq r.errors, []
+
+		if name == 'sources'
+			test "the adoption keeps the HTML of the source and does not call the render function" do
+				let r = await result(name)
+				eq r.sourceRenders, 0
+				eq r.count.innerHTML, 0
+
+		if name == 'eased'
+			test "the elements with ease enter one time with no transition, as at the end of a client render" do
+				let r = await result(name)
+				eq easeFaults(r), []
 
 		if name == 'events'
 			test "the handlers of the page get the clicks and the typed value" do

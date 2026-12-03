@@ -2,7 +2,7 @@
 # that it equals a client render, and the dev report names each repair.
 # The test runner loads `imba/adopt` for a page that imports it.
 import 'imba/adopt'
-import {caseHTML,runElement,runCase} from './cases.imba'
+import {caseHTML,runElement,runCase,easeFaults,innerHTMLArticle} from './cases.imba'
 import {difference,plural} from './helpers.imba'
 
 # A fault: the case, the name of the fault, the kinds of the dev report
@@ -11,6 +11,9 @@ import {difference,plural} from './helpers.imba'
 #   created: the nodes that the page makes during the adoption
 #   removed: the server nodes that the adoption removes
 #   only: the dev report has only the given kinds, in that order
+#   sourceRenders: the calls of the render function of `renderHTML`
+#   writes: the values that the adoption writes with `innerHTML=`
+#   ease: the elements with `ease` pass the checks of case `eased`
 const FAULTS = [
 	['static', 'other-element', ['element'], ['<p class="lead">Static text</p>', '<div class="lead">Static text</div>']]
 	['static', 'missing-element', ['element'], ['<hr>', '']]
@@ -42,6 +45,19 @@ const FAULTS = [
 	['regions', 'no-hash', ['html'], [new RegExp('<article class="md" data-ssr-h="[^"]+">'), '<article class="md">']]
 	['regions', 'svg-src-hash', ['html'], [new RegExp('(<svg class="mark" data-ssr-h=")[^"]+'), '$1x']]
 	['regions', 'svg-src-attribute', ['attribute'], ['fill="none"', 'fill="red"']]
+	# the server has another hash of the source, or no hash: the adoption calls
+	# the render function and writes its HTML
+	['sources', 'changed-source', ['html'], [new RegExp('(<article class="src" data-ssr-s=")[^"]+'), '$1x'], {sourceRenders: 1, writes: 1, created: 0, removed: 8, only: yes}]
+	['sources', 'no-source-mark', ['html'], [new RegExp('(<article class="src") data-ssr-s="[^"]+"'), '$1'], {sourceRenders: 1, writes: 1, created: 0, removed: 8, only: yes}]
+	# a server that set the same HTML with `innerHTML=`: the adoption calls the
+	# render function, and keeps the server nodes of the same HTML
+	['sources', 'html-hash', [], [new RegExp('<article class="src" data-ssr-s="[^"]+">(.*?)</article>'), do(m,inner) innerHTMLArticle(inner)], {sourceRenders: 1, writes: 0, created: 0, removed: 0, only: yes}]
+	# the server has another element in place of a component with `ease`: the
+	# claim makes the component, and it takes the place of that element
+	['eased', 'other-card', ['element'], [new RegExp('<a-ease-card [^>]*>.*?</a-ease-card>'), '<div class="x">card</div>'], {removed: 2, only: yes, ease: yes}]
+	# the server has another element in place of the element in a branch: the
+	# claim makes that element, and it takes the place of the server element
+	['eased', 'other-tip', ['element'], [new RegExp('<p class="tip [^"]*">.*?</p>'), '<div class="x">tip</div>'], {removed: 2, only: yes, ease: yes}]
 	# the server has a copy of the node that `rendered` appends: the adoption
 	# removes the copy, and the node that `rendered` appends stays
 	['outside', 'copy-of-rendered-node', ['extra'], ['<b>Ada</b>', '<b>Ada</b><i class="note">note</i>'], {created: 2, removed: 2, only: yes}]
@@ -89,7 +105,7 @@ for [name,fault,kinds,change,options] in FAULTS
 			eq document.getElementById(id).dataset.changed, 'yes'
 
 		if o.only
-			test "the dev report has the entries {kinds.join(', ')}" do
+			test(kinds.length ? "the dev report has the entries {kinds.join(', ')}" : "the dev report is empty") do
 				let r = await result(id,name)
 				eq r.kinds, kinds
 		else
@@ -106,6 +122,21 @@ for [name,fault,kinds,change,options] in FAULTS
 			test "the adoption removes {plural(o.removed,'server node')}" do
 				let r = await result(id,name)
 				eq r.total - r.kept, o.removed
+
+		if o.sourceRenders !== undefined
+			test "the adoption calls the render function of the source {plural(o.sourceRenders,'time')}" do
+				let r = await result(id,name)
+				eq r.sourceRenders, o.sourceRenders
+
+		if o.writes !== undefined
+			test "the adoption writes innerHTML {plural(o.writes,'time')}" do
+				let r = await result(id,name)
+				eq r.count.innerHTML, o.writes
+
+		if o.ease
+			test "the elements with ease enter one time with no transition, as at the end of a client render" do
+				let r = await result(id,name)
+				eq easeFaults(r), []
 
 		test "the page equals a client render" do
 			let r = await result(id,name)
