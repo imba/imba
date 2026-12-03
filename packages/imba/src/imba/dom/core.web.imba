@@ -432,6 +432,18 @@ extend class Element
 			self[key] = value
 		return
 
+	# Returns yes if this element is a native element that implements one of the
+	# DOM interfaces `names`, such as 'HTMLAnchorElement HTMLAreaElement'. An element
+	# of a tag class, such as a component, gives no: a dynamic tag then sets a
+	# property, as a static tag of a tag class does. The constructor of a tag
+	# class sets `__F`.
+	def implements$ names
+		return no if __F !== undefined
+		let classes = INTERFACE_LISTS[names] ||= names.split(' ').map(do(name) window[name]).filter(do(cls) cls)
+		for cls in classes
+			return yes if self isa cls
+		return no
+
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	def setAttr$ name, value
 		value == null ? removeAttribute(name) : setAttribute(name,value)
@@ -485,6 +497,9 @@ extend class Element
 		else
 			ns ? setAttributeNS(ns,prefix + ':' + name,value) : setAttribute(prefix + ':' + name,value)
 		return
+
+# The classes of each list of interface names that Element#implements$ got.
+const INTERFACE_LISTS = {}
 
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
 const ATTRIBUTE_NAMESPACES = {
@@ -743,7 +758,7 @@ const BUILTIN_CLASSES = new WeakMap
 export def getSuperTagType name, klass, cmp
 	let typ = getTagType(name,klass)
 	if !typ
-		console.warn "could not inherit from undefined tag type {name}"
+		throw new Error("A tag extends <{name}>, which is not defined. Load the code that defines <{name}> before the tags that extend it.")
 
 	let custom = typ == cmp or (typ.prototype instanceof cmp) or typ.prototype.#htmlNodeName
 

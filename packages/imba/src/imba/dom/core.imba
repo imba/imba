@@ -12,6 +12,7 @@ import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString} from './hash'
+import {nestingCheck,reportInvalidNesting} from './nesting'
 
 const manifest = {}
 
@@ -91,6 +92,9 @@ const SERVER_CLASSES = {}
 
 # The class of each DOM interface that is in use, by interface name.
 const INTERFACE_CLASSES = {}
+
+# The classes of each list of interface names that Element#implements$ got.
+const INTERFACE_LISTS = {}
 
 # The values of the IDL properties that no attribute shows, such as `checked` of an input.
 const STATE = Symbol('state')
@@ -467,18 +471,37 @@ def interfaceClass name
 	INTERFACE_CLASSES[name] = cls
 	return cls
 
+# Returns the name of the DOM interface of the native tag `name`, such as
+# HTMLImageElement for `img`, or null if `name` is not a native tag. `klass` is
+# the name of the interface, if known.
+def nativeInterface name, klass
+	return klass if INTERFACES[klass]
+	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
+	ELEMENTS[svg ? 'svg:' + name.slice(4) : name] or null
+
 # Returns the class of the tag `name`. `klass` is the name of its DOM interface, if known.
 export def getTagType name, klass
 	return TYPES[name].klass if TYPES[name]
 	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
-	let iname = INTERFACES[klass] ? klass : ELEMENTS[svg ? 'svg:' + name.slice(4) : name]
-	return interfaceClass(iname or (svg ? 'SVGElement' : 'HTMLElement'))
+	return interfaceClass(nativeInterface(name,klass) or (svg ? 'SVGElement' : 'HTMLElement'))
+
+# Returns the parent class of a tag whose parent tag `name` is not defined. Its
+# elements throw an error when code makes them, before the code of the tag
+# runs. So node can load code that defines such a tag, if no render makes its
+# elements.
+def undefinedTagClass name, cmp
+	let cls = class UndefinedTagElement < cmp
+		def setup$
+			let tag = constructor.nodeName
+			throw new Error("The tag <{tag}> extends <{name}>, which was not defined before the tags that extend it. Load the code that defines <{name}> first.")
+	return cls
 
 # The parent class of the customized built-in tags of each element interface
 # class, such as the parent class of `tag x-avatar < img` for HTMLImageElement.
 const BUILTIN_CLASSES = new WeakMap
 
 export def getSuperTagType name, klass, cmp
+	return undefinedTagClass(name,cmp) unless TYPES[name] or nativeInterface(name,klass)
 	let typ = getTagType(name,klass)
 	let custom = typ == cmp or typ.prototype isa cmp or typ.prototype.#htmlNodeName
 
@@ -534,6 +557,11 @@ const escapeTextContent = do(val, nodeName)
 	if TEXT_SPECIAL.test(str)
 		str = str.replace(TEXT_SPECIAL_ALL,escapeChar)
 	return str
+
+# Gives the error of the element query `method`, such as querySelector, when
+# code calls it on `target` ('element' or 'document') with `arg`.
+def noElementQuery method, arg, target = 'element'
+	new Error("{target}.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
 
 # could create a fake document
 export class Document
@@ -605,8 +633,25 @@ export class Document
 	def createDocumentFragment
 		return new DocumentFragment
 
+	# The server DOM does not query elements. These queries throw an error that
+	# names the call and its argument.
 	def getElementById id
-		return null
+		throw noElementQuery('getElementById',id,'document')
+
+	def getElementsByClassName names
+		throw noElementQuery('getElementsByClassName',names,'document')
+
+	def getElementsByName name
+		throw noElementQuery('getElementsByName',name,'document')
+
+	def getElementsByTagName name
+		throw noElementQuery('getElementsByTagName',name,'document')
+
+	def querySelector selectors
+		throw noElementQuery('querySelector',selectors,'document')
+
+	def querySelectorAll selectors
+		throw noElementQuery('querySelectorAll',selectors,'document')
 
 const doc = new Document
 
@@ -851,11 +896,6 @@ def checkHierarchy parent, node
 	if node === parent or (node.childNodes..length and node.contains(parent))
 		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
 	return
-
-# Gives the error of the element query `method`, such as querySelector, when
-# code calls it with `arg`.
-def noElementQuery method, arg
-	new Error("element.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
 
 # Removes the children of the fragment `frag` and returns them in order.
 def takeChildren frag
@@ -1864,6 +1904,7 @@ export class Element < Node
 
 	# Appends the HTML of the element and its children to `out.html`.
 	def #writeElement out
+		reportInvalidNesting(self) if nestingCheck.active
 		let typ = #elementName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
@@ -2023,6 +2064,18 @@ export class Element < Node
 			value = value === 'true' if getter and typeof getter.call(this) == 'boolean'
 		self[key] = value
 		return
+
+	# Returns yes if this element is a native element that implements one of the
+	# DOM interfaces `names`, such as 'HTMLAnchorElement HTMLAreaElement'. An element
+	# of a tag class, such as a component, gives no: a dynamic tag then sets a
+	# property, as a static tag of a tag class does. The constructor of a tag
+	# class sets `__F`.
+	def implements$ names
+		return no if __F !== undefined
+		let classes = INTERFACE_LISTS[names] ||= names.split(' ').map(do(name) interfaceClass(name)).filter(do(cls) cls)
+		for cls in classes
+			return yes if self isa cls
+		return no
 
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	def setAttr$ name, value

@@ -148,6 +148,29 @@ check "a changed attribute that no tag extension sets is written without a searc
 	assert.equal el.$box.getAttribute('hidden'), ''
 	assert.equal el.$box.getAttribute('spellcheck'), 'false'
 
+tag title-setter
+	set title value
+		setAttribute('data-title',value)
+
+check "a dynamic tag gives a name of the attribute table the rules of its element" do
+	let none = null
+	let link = 'a'
+	assert.equal String(<{link} rel=none target=none href='/x'>), '<a href="/x"></a>'
+	assert.equal String(<{'div'} translate='no'>), '<div translate="no"></div>'
+	assert.equal String(<{'input'} list='l'>), '<input list="l">'
+	# A name that no IDL property reflects is an attribute, as on a static tag.
+	assert.equal String(<{'div'} nonce='n' autocorrect='off'>), '<div nonce="n" autocorrect="off"></div>'
+	# The tag extension of td above has a setter `colSpan`. The name `colspan` still writes the attribute.
+	assert.equal String(<{'td'} colspan=2>), '<td colspan="2"></td>'
+	# A div has no IDL property `rel`, so the name stays a property.
+	let div = <{'div'} rel='r'>
+	assert.equal div.rel, 'r'
+	assert.equal String(div), '<div></div>'
+	# An element of a tag class gets the property, as on a static tag, so the setter of the class runs.
+	let comp = <{'title-setter'} title='t'>
+	assert.equal comp.getAttribute('data-title'), 't'
+	assert.equal comp.hasAttribute('title'), no
+
 check "an attribute with a prefix writes its qualified name" do
 	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'
 	let el = <svg>
