@@ -42,10 +42,19 @@ const FAULTS = [
 	['regions', 'no-hash', ['html'], [new RegExp('<article class="md" data-ssr-h="[^"]+">'), '<article class="md">']]
 	['regions', 'svg-src-hash', ['html'], [new RegExp('(<svg class="mark" data-ssr-h=")[^"]+'), '$1x']]
 	['regions', 'svg-src-attribute', ['attribute'], ['fill="none"', 'fill="red"']]
+	# the server has a copy of the node that `rendered` appends: the adoption
+	# removes the copy, and the node that `rendered` appends stays
+	['outside', 'copy-of-rendered-node', ['extra'], ['<b>Ada</b>', '<b>Ada</b><i class="note">note</i>'], {created: 2, removed: 2, only: yes}]
+	['refs-early', 'taken-early', ['element'], ['<a-early-nav class="_ssr_ first"><b>nav</b><!----></a-early-nav>', '']]
+	['dynname', 'extra-in-dynamic', ['extra'], ['<b>x</b>', '<b>x</b><i>extra</i>']]
+	['slotdyn', 'other-slot-dynamic', ['element'], ['<a-sd-leaf class="_ssr_"><i>Ada</i></a-sd-leaf>', '<div class="leaf">Ada</div>']]
+	# a server element that no render places, before an element that the render places
+	['lists', 'extra-between', ['extra'], ['<h3>B</h3>', '<hr><h3>B</h3>'], {created: 0, removed: 1, only: yes}]
 	# the next server element has the tag name but other static classes: it is
 	# the element of the next creation call, so the claim makes the element at
 	# the cursor
 	['text', 'other-tag-before-same-tag', ['element'], ['<p class="one">Hello <!--|-->Ada</p>', '<div class="one">Hello <!--|-->Ada</div>'], {only: yes}]
+	['components', 'extra-between', ['extra'], [new RegExp('(<a-leaf class="_ssr_ [^"]*big"><span>London</span></a-leaf>)'), '<hr>$1'], {created: 0, removed: 1, only: yes}]
 	# the server has an empty comment in place of the element of a branch at
 	# the end of its parent: the claim makes the element, and it takes the
 	# place of the comment

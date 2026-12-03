@@ -347,6 +347,85 @@ add 'refs', 'a-refs', (do {label: 'Ada', on: yes}), do
 	S.label = 'Eve'
 	S.on = no
 
+# Reference elements that the render reads before their place, as a render
+# that reads `$nav..open?` in an `unless` block before `<a-early-nav$nav>`.
+# The getter makes the element at that read, so the claim must take the
+# server element then. The outer a-tree reads its `$toggle` before a nested
+# a-tree that has a `$toggle` too, so a search by the class name alone finds
+# the element of the nested tree. The fault `taken-early` removes the
+# a-early-nav before `$nav`: its creation call then finds the server element
+# of `$nav` at the cursor.
+tag a-early-nav
+	open? = no
+	def mount
+		S.mounts.push("nav {data}")
+	def render
+		<self .open=open?>
+			<b> "nav"
+			<slot>
+
+tag a-tree
+	depth = 0
+	def mount
+		S.mounts.push("tree {depth}")
+	def render
+		<self>
+			<span.state> ($toggle..open? ? 'open' : 'shut')
+			if depth < 1
+				<a-tree depth=(depth + 1)>
+			<a-early-nav$toggle data="toggle {depth}">
+
+tag a-refs-early
+	def mount
+		S.mounts.push('refs-early')
+	def render
+		<self>
+			<header.top>
+				unless S.sheets
+					<i.icon> ($nav..open? ? 'close' : 'menu')
+				<b.kind> ($box ? 'box' : 'none')
+			<a-early-nav.first data='first'>
+			<a-early-nav$nav data='main'>
+				<p> "menu {S.label}"
+			<div$box.box> "box {S.label}"
+			<a-tree>
+
+add 'refs-early', 'a-refs-early', (do {label: 'Ada', sheets: no}), do
+	S.label = 'Eve'
+	S.sheets = yes
+
+# The slot content of a button reads `$nav` before `<a-early-nav$nav>`
+# renders. The button has a named slot, and a slot with fallback content in a
+# reference element.
+tag a-slot-btn
+	def render
+		<self>
+			<slot name='badge'>
+			<$body.main>
+				<slot>
+					if S.icon
+						<i.icon> "i"
+					if S.lbl
+						<span.lbl> S.lbl
+
+tag a-slot-early
+	def render
+		<self>
+			unless S.sheets
+				<a-slot-btn$ham.ham>
+					<a-sd-leaf label=($nav..open? ? 'close' : 'menu')>
+			<div.glow> "glow"
+			<div.noise> "noise"
+			<a-early-nav$nav data='main'>
+				<p> "menu {S.label}"
+			<div.container>
+				<p> "page {S.label}"
+				<a-slot-btn> <b> "go {S.label}"
+
+add 'slot-early', 'a-slot-early', (do {label: 'Ada', sheets: no, icon: no, lbl: 'L'}), do
+	S.label = 'Eve'
+	S.sheets = yes
+
 # A component that renders itself: its `render?` is no, so `commit` does not
 # render it. It must still mount.
 tag a-selfdraw
@@ -450,6 +529,109 @@ add 'regions', 'a-regions', (do {md: MD, empty: '', icon: '<svg viewBox="0 0 10 
 	S.md = MD + '<p>new</p>'
 	S.mark = MARK2
 
+# A component that extends a native element. The server writes its `is`
+# attribute. In a browser with customized built-in elements, a new element of
+# the component has no `is` attribute.
+tag a-native-btn < button
+	prop label
+	def render
+		<self .on=S.on> label
+
+tag a-native
+	def render
+		<self>
+			<a-native-btn.go label=S.label>
+			<p.after> "after {S.label}"
+
+add 'native', 'a-native', (do {label: 'Go', on: yes}), do
+	S.label = 'Stop'
+	S.on = no
+
+# Dynamic tags whose value is a string, as a view that returns a text: the
+# browser takes the server text node.
+def word kind
+	return S.name if kind == 'name'
+	return S.empty if kind == 'empty'
+	return S.num if kind == 'num'
+	null
+
+tag a-dyntext
+	def render
+		<self>
+			<p.one>
+				<word('name')>
+				<b> "after"
+			<p.two>
+				"start "
+				<word('name')>
+				" end"
+			<p.three>
+				<word('empty')>
+				<i> "x"
+			<p.four> <word('num')>
+
+add 'dyntext', 'a-dyntext', (do {name: 'Ada', num: 42, empty: ''}), do
+	S.name = 'Eve'
+	S.num = 43
+	S.empty = 'now'
+
+# Fallback content: what a `<slot>` renders when the component gets no
+# children. One element, a list in an element, static elements, two `if`
+# blocks in an element of the render, and the same in a dynamic tag.
+tag a-fb-one
+	def render
+		<self> <slot> <div.one> "one {S.name}"
+
+tag a-fb-list
+	def render
+		<self>
+			<slot>
+				<div.l> for x in S.items
+					<span> x
+
+tag a-fb-two
+	def render
+		<self>
+			<slot>
+				<i> "a"
+				<b> "b {S.name}"
+
+tag a-fb-ifs
+	def render
+		<self>
+			<div.body>
+				<slot>
+					if S.icon
+						<i.icon> "i"
+					if S.name
+						<span.lbl> S.name
+
+tag a-fb-dyn
+	def render
+		<self>
+			<{S.link ? 'a' : 'div'}.body>
+				<slot>
+					if S.icon
+						<i.icon> "i"
+					if S.name
+						<span.lbl> S.name
+
+tag a-fallback
+	def render
+		<self>
+			<a-fb-one>
+			<a-fb-list>
+			<a-fb-two>
+			<a-fb-ifs>
+			<a-fb-dyn>
+			<a-fb-one> <p.given> "given {S.name}"
+			<a-fb-dyn> <p.given> "given"
+
+add 'fallback', 'a-fallback', (do {name: 'Ada', items: ['x','y'], icon: no, link: no}), do
+	S.name = 'Eve'
+	S.items = ['x','y','z']
+	S.icon = yes
+
 # A dynamic tag name that names a plain element
 tag a-dynname
 	def render
@@ -494,6 +676,185 @@ tag a-made
 			<(turn!)>
 
 add 'made', 'a-made', (do {on: yes, name: 'Ada'}), (do S.name = 'Eve')
+
+# Dynamic tags in the content of a slot: an element, a component and a text
+# that a method returns, in a named slot, with a key, in an `if` block and in
+# a list.
+tag a-sd-leaf
+	prop label
+	def render
+		<self> <i> label
+
+tag a-slotdyn
+	def icon
+		<span.icon> "icon {S.name}"
+	def leaf
+		<a-sd-leaf label=S.name>
+	def text
+		S.name
+	def row x
+		<b.row> x
+	def render
+		<self>
+			<a-card>
+				<(icon!) slot="head">
+				<(icon!)>
+				<(leaf!)>
+				<(text!)>
+				<(icon!) key=S.k>
+				if S.on
+					<(icon!)>
+				for x in S.items
+					<(row(x))>
+			<a-card> <(icon!)>
+			<p.after> "after {S.name}"
+
+add 'slotdyn', 'a-slotdyn', (do {name: 'Ada', on: yes, items: ['x','y'], k: 1}), do
+	S.name = 'Eve'
+	S.on = no
+	S.items = ['x','y','z']
+	S.k = 2
+
+# The fallback content of a slot holds a list of stats that methods of other
+# objects return. A stat is a component with a slot. Its content is a
+# component, two tags that methods return, or a list of stats.
+tag a-stat
+	def render
+		<self> <slot>
+
+class AStatProp
+	def constructor name
+		key = name
+	def icon
+		<i.icon> key
+	def label
+		<span.lbl> "{key} {S.label}"
+	def stat
+		<a-stat data-name=key>
+			<(icon!)>
+			<(label!)>
+
+class ATeachersProp
+	def stat
+		<a-stat.teachers> <a-sd-leaf label=S.label>
+
+class ALabelsProp
+	def stat
+		return null unless S.labels.length
+		<a-stat.labels>
+			for lbl of S.labels
+				<a-stat.ostat>
+					<i.icon> lbl
+					<span> lbl
+
+tag a-stats
+	def render
+		<self.ostats>
+			<slot>
+				<div.list> for p in S.props
+					<(p.stat!)>
+
+tag a-stats-page
+	def render
+		<self>
+			<h1> "page"
+			<a-stats>
+
+def statProps
+	[new ATeachersProp, new AStatProp('duration'), new AStatProp('level'), new ALabelsProp, new AStatProp('certs')]
+
+add 'stats', 'a-stats-page', (do {label: 'Ada', labels: ['Hot'], props: statProps!}), do
+	S.label = 'Eve'
+	S.labels = ['Hot','New']
+
+# Roots with a static class and a flag that the update turns off. The server
+# writes both in the class of the root. `a-root-ns` has a style, so its class
+# also has the style class of the tag.
+tag a-root-cls
+	def render
+		<self.rootcls .on=S.on>
+			<p .on=S.on> "flag {S.label}"
+
+tag a-root-ns
+	css c:blue
+	def render
+		<self.rootcls .on=S.on>
+			<p .on=S.on> "flag {S.label}"
+
+add 'root-class', 'a-root-cls', (do {label: 'Ada', on: yes}), do
+	S.label = 'Eve'
+	S.on = no
+
+add 'root-class-ns', 'a-root-ns', (do {label: 'Ada', on: yes}), do
+	S.label = 'Eve'
+	S.on = no
+
+# A method makes a tag that no render places, then returns a tag with the same
+# name.
+tag a-drop-icon
+	prop name
+	def render
+		<self> <i> name
+
+tag a-drop
+	def gated
+		<a-drop-icon name="gated {S.label}">
+	def lock
+		if S.gated
+			<a-drop-icon name='keyhole'>
+			<gated()>
+	def render
+		<self>
+			<div.row>
+				<span> "row {S.label}"
+				<lock()>
+				<em> "end"
+
+add 'dropped', 'a-drop', (do {label: 'Ada', gated: yes}), do
+	S.label = 'Eve'
+
+# The same shape with a plain element in place of the component.
+tag a-drop-el
+	def gated
+		<b.gate> "gated {S.label}"
+	def lock
+		if S.gated
+			<b.gate> "keyhole"
+			<gated()>
+	def render
+		<self>
+			<div.row>
+				<span> "row {S.label}"
+				<lock()>
+				<em> "end"
+
+add 'dropped-el', 'a-drop-el', (do {label: 'Ada', gated: yes}), do
+	S.label = 'Eve'
+
+# Nodes that code adds outside a render during the adoption. `a-out-self`
+# appends a node to itself in `rendered`. `a-outside` appends a node to its
+# element `$box` in `rendered`. The claim keeps these nodes.
+tag a-out-self
+	prop label
+	def rendered
+		unless #note
+			#note = <i.note> "note"
+			appendChild(#note)
+	def render
+		<self> <b> label
+
+tag a-outside
+	def rendered
+		unless #tag
+			#tag = <i.tag> "tag"
+			$box.appendChild(#tag)
+	def render
+		<self>
+			<a-out-self label=S.name>
+			<div$box.box> <b> "box"
+			<p.after> "after {S.name}"
+
+add 'outside', 'a-outside', (do {name: 'Ada'}), (do S.name = 'Eve')
 
 # ---------------------------------------------------------------------------
 
