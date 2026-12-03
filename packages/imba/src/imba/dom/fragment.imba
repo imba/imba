@@ -42,6 +42,9 @@ export class Fragment
 	def #getRenderContext sym
 		createRenderContext(self,sym)
 
+	def #getDynamicContext sym,key
+		#getRenderContext(sym).#getRenderContext(key)
+
 # like a list
 class VirtualFragment < Fragment
 	# `place`: for a fragment without `parent`, the node that it is placed

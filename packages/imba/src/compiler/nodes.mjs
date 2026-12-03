@@ -16527,8 +16527,18 @@ class TagLike extends Node {
     );
   }
 
+  // The node that owns the render context of a dynamic tag. A tag that a
+  // method returns into that context is placed under this node, so a child
+  // of a component uses the slot that the child goes into.
+  contextOwner() {
+    let frag = this.fragment();
+    // an `if` or `switch` block places its tags where it is placed
+    while (frag instanceof TagSwitchFragment) frag = frag.fragment();
+    return frag instanceof TagSlotProxy ? frag.ref() : this.parentCache();
+  }
+
   renderContextFn() {
-    return "" + this.parentCache() + "[" + this.gsym("#getRenderContext") + "]";
+    return "" + this.contextOwner() + "[" + this.gsym("#getRenderContext") + "]";
   }
 
   // The child context of a keyed-list item, without making it current.
@@ -16538,7 +16548,7 @@ class TagLike extends Node {
 
   dynamicContextFn() {
     return (
-      "" + this.parentCache() + "[" + this.gsym("#getDynamicContext") + "]"
+      "" + this.contextOwner() + "[" + this.gsym("#getDynamicContext") + "]"
     );
   }
 
