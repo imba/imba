@@ -884,6 +884,15 @@ def nodeAfterHTML el, hash
 		n = n.previousSibling
 	return null
 
+# Whether the claim keeps the open state of the `details` element `el` when
+# the render writes the state `open`. The render writes the server state, so a
+# claimed `details` with another state got it from the visitor: a click on its
+# summary, or a match of find in page.
+def keptOpen el, open
+	return no unless el.##claimAt !== undefined and el.open !== open
+	claim.inputs.push(el) if claim.inputs.indexOf(el) == -1
+	return yes
+
 # Content that a claimed element gets from `innerHTML`. The server nodes stay
 # when the server wrote the hash of the same value in `data-ssr-h`.
 def keepHTML set
@@ -916,8 +925,8 @@ def claimSource el, source, id
 	el.##claimAt = nodeAfterHTML(el,hash)
 	return yes
 
-# Replaces the setters of KEEP, INPUTS, `setAttribute`, `setAttributeNS` and
-# `innerHTML` while a claim runs.
+# Replaces the setters of KEEP, INPUTS, `setAttribute`, `setAttributeNS`,
+# `removeAttribute` and `innerHTML` while a claim runs.
 def claimPatch
 	return if patches or !global.Element
 	patches = []
@@ -930,8 +939,12 @@ def claimPatch
 		Object.defineProperty(proto,prop,Object.assign({},desc,{set: set}))
 	let proto = global.Element.prototype
 	let setAttribute = proto.setAttribute
+	let removeAttribute = proto.removeAttribute
 	patches.push([proto,'setAttribute',Object.getOwnPropertyDescriptor(proto,'setAttribute')])
+	patches.push([proto,'removeAttribute',Object.getOwnPropertyDescriptor(proto,'removeAttribute')])
+	# `<details open=state>` sets and removes the attribute
 	proto.setAttribute = do(name,value)
+		return if name == 'open' and this isa global.HTMLDetailsElement and keptOpen(this,yes)
 		return if this.##claimAt !== undefined and this.getAttribute(name) === String(value)
 		setAttribute.call(this,name,value)
 	let setAttributeNS = proto.setAttributeNS
@@ -941,6 +954,9 @@ def claimPatch
 		let local = name.slice(name.indexOf(':') + 1)
 		return if this.##claimAt !== undefined and this.getAttributeNS(ns,local) === String(value)
 		setAttributeNS.call(this,ns,name,value)
+	proto.removeAttribute = do(name)
+		return if name == 'open' and this isa global.HTMLDetailsElement and keptOpen(this,no)
+		removeAttribute.call(this,name)
 	let html = Object.getOwnPropertyDescriptor(proto,'innerHTML')
 	if html and html.set
 		patches.push([proto,'innerHTML',html])
@@ -954,18 +970,26 @@ def claimUnpatch
 	patches = null
 	return
 
-# Sends `input` (and `change` for checkboxes, radio buttons and selects) for
-# the controls that the visitor changed before the claim: a `bind` then takes
-# the value of the control.
+# Sends the events of the changes that the visitor made before the claim:
+# `input` (and `change` for checkboxes, radio buttons and selects) for a form
+# control, so that a `bind` takes its value, and `toggle` for a `details`.
 def claimReplayInputs
 	let list = claim.inputs
 	claim.inputs = []
 	for el in list
 		continue unless el.isConnected
+		if el isa global.HTMLDetailsElement
+			el.dispatchEvent(toggleEvent(el.open))
+			continue
 		el.dispatchEvent(new global.Event('input',bubbles: yes))
 		if el.type == 'checkbox' or el.type == 'radio' or el.localName == 'select'
 			el.dispatchEvent(new global.Event('change',bubbles: yes))
 	return
+
+# The `toggle` event that the browser sends after a `details` opens or closes.
+def toggleEvent open
+	let states = {oldState: (open ? 'closed' : 'open'), newState: (open ? 'open' : 'closed')}
+	global.ToggleEvent ? new global.ToggleEvent('toggle',states) : new global.Event('toggle')
 
 # The static text `text` of a claimed element `el`: kept when equal.
 def claimText el, text
@@ -1609,7 +1633,7 @@ claim.repaired = 0
 # slot start markers by their text (null for a text that is on the page more
 # than once), made on the first slot claim
 claim.markers = null
-# form controls that the visitor changed before the claim
+# form controls and `details` elements that the visitor changed before the claim
 claim.inputs = []
 # the place that `claimReference` gives to the getter of a reference element
 # (see `claimReferencePlace`)
