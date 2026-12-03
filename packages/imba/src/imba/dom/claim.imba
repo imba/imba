@@ -885,6 +885,12 @@ def claimCommit comp
 	let mark = claim.holders.length
 	let classMark = claim.classes.length
 	let done = no
+	# A component that waits for a later task renders here when another render
+	# reaches it first, for example a render of its parent after `imba.commit`.
+	# It mounts at the end of this render.
+	if comp.##claimWait
+		comp.##claimWait = no
+		claim.mounts.push(comp)
 	claim.depth++
 	claim.holders.push(comp)
 	comp.__F |= $EL_RENDERING$
