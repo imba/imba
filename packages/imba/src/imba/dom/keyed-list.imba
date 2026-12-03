@@ -93,7 +93,9 @@ class KeyedTagFragment < Fragment
 			item = String(item)
 
 		if claim.depth and prev === undefined and #claimHolder
-			node = claim.place(self,item)
+			# a list that the code places later takes its server nodes then
+			# (see `claimPlaceList`)
+			node = #claimAhead ? claim.aheadItem(item,cache,index) : claim.place(self,item)
 		elif item == null
 			node = createComment('') unless prev isa Comment
 		elif typeof item != 'object'

@@ -539,10 +539,11 @@ def claimPlace holder, item
 		if item.##claimSwap
 			# a text or an empty place of an ahead call: the server node at the
 			# cursor takes its place, also in the render context of a text
-			# that a method returns
+			# that a method returns and in the cache of a list item
 			item.##claimNew = no
 			let node = claimPlace(holder,item.nodeType == 3 ? item.data : null)
 			item.##claimCtx.text = node if item.##claimCtx
+			item.##claimCache.set(item.##claimIndex,node) if item.##claimCache
 			return node
 		return claimPlaced(claimPutNew(holder,item),par)
 
@@ -1325,13 +1326,11 @@ def claimOpen frag
 	frag.#claimEndPending = yes
 	return
 
-# The child `item` that the fragment `frag`, whose creation was an ahead call,
-# places before the call that places `frag` (see `claimPlaceFragment`). A text
-# or an empty place gets a new node. With `swap`, the server node at the
-# cursor takes the place of the new node in that call; else the new node
-# replaces the server node.
-def claimAheadChild frag, item, swap
-	claimOpen(frag)
+# The node for the value `item` of an ahead call: a node stays as it is, and a
+# text or an empty place gets a new node. With `swap`, the call that places
+# the node puts the server node at the cursor in its place (see `claimPlace`);
+# else the new node replaces the server node.
+def claimAheadNode item, swap
 	return item if item !== null and typeof item == 'object'
 	let doc = global.document
 	let node = (item === null or item === undefined) ? doc.createComment('') : doc.createTextNode(String(item))
@@ -1340,6 +1339,22 @@ def claimAheadChild frag, item, swap
 		node.##claimSwap = yes
 	else
 		claim.created++
+	return node
+
+# The child `item` that the fragment `frag`, whose creation was an ahead call,
+# places before the call that places `frag` (see `claimPlaceFragment`).
+def claimAheadChild frag, item, swap
+	claimOpen(frag)
+	claimAheadNode(item,swap)
+
+# The node of the item `index` of a list whose creation was an ahead call, for
+# the value `item` of the loop body. The call that places the list puts the
+# server node at the cursor in place of a new node, also in `cache`.
+def claimAheadItem item, cache, index
+	let node = claimAheadNode(item,yes)
+	if node !== item
+		node.##claimCache = cache
+		node.##claimIndex = index
 	return node
 
 # The empty place (`<!---->`) of a dynamic tag without a value, made under
@@ -1622,6 +1637,7 @@ claim.placeList = claimPlaceList
 claim.open = claimOpen
 claim.append = claimAppend
 claim.aheadChild = claimAheadChild
+claim.aheadItem = claimAheadItem
 claim.aheadText = claimAheadText
 claim.empty = claimEmpty
 claim.commit = claimCommit
