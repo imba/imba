@@ -151,6 +151,11 @@ export default class Bundle < Component
 	get distInsideRoot?
 		#distInsideRoot ??= (/^(\.\/|\w)/).test(np.relative(fs.cwd,outdir))
 
+	# The entry points of the bundle as an import names them, for example
+	# `a/sw.imba?serviceworker`
+	get label
+		entryPoints.map(do "{fs.relative($1)}{o.ref ? '?' + o.ref : ''}").join(', ')
+
 	def urlForOutputPath path
 		# a url path, never the platform separator
 		let url = np.relative(np.resolve(program.cwd,program.outdir),path).split(np.sep).join('/')
@@ -1488,6 +1493,7 @@ export default class Bundle < Component
 
 			# The outputs of a node bundle with chunks share one head (see write)
 			output.#split = yes if o.splitting and !output.public
+			output.#bundle = self
 
 			output.type ??= (np.extname(path) or '').slice(1)
 
@@ -1557,10 +1563,22 @@ export default class Bundle < Component
 
 		for outs of addOutputs
 			for own path,output of outs
-				# Two bundles can write the same file, for example an image that browser
-				# code and server code import. The browser loads it by its url, so the
-				# public output of the file stays.
-				continue if newouts[path]..public and !output.public
+				let other = newouts[path]
+				if other and other != output
+					# Two bundles can write the same file, for example an image that browser
+					# code and server code import. If the bytes are equal, the public output
+					# stays, because the browser loads the file by its url. Different bytes
+					# for one path stop the build.
+					# Compare the bytes from esbuild. #contents can be the final text that
+					# `write` made in an earlier build, because a nested bundle with no
+					# change gives its last result again.
+					let a = other.#file..contents
+					let b = output.#file..contents
+					unless a and b and Buffer.compare(a,b) == 0
+						let names = [other.#bundle..label,output.#bundle..label]
+						log.error "two bundles write %path with different contents: %path and %path",path,...names
+						meta.errors.push(text: "Two bundles write {path} with different contents: {names.join(' and ')}", location: null, notes: [])
+					continue if other.public and !output.public
 				newouts[path] = output
 
 		# TODO Move the public path re-resolution happen here

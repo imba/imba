@@ -7,9 +7,11 @@
 // A second build of the same app sets `splitting: true` for nodeweb bundles:
 // then the dynamic imports load chunks, as in a browser, and a module in a
 // shared chunk runs before the first import of the entry (a limit of
-// esbuild).
+// esbuild). Two bundles that write one file with different
+// contents must stop the build. Two bundles that write one file with equal
+// contents must also build again in watch mode.
 // Run via `npm run test-bundler` (also part of CI).
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import assert from 'assert'
 import path from 'path'
 import fs from 'fs'
@@ -92,6 +94,27 @@ const app = {
 	'job.mjs': "console.log(JSON.stringify({ env: process.env.APP_RUNTIME, fs: typeof require('fs').readFile }))\n"
 }
 
+// The file name of a service worker bundle has no hash. So two service
+// workers with the same file name write one file.
+const collide = {
+	'package.json': JSON.stringify({ name: 'collide-app', version: '1.0.0' }),
+	'a/sw.imba': "console.log 'a'\n",
+	'b/sw.imba': "console.log 'b'\n",
+	'server.imba': "import a from './a/sw.imba?serviceworker'\nimport b from './b/sw.imba?serviceworker'\nconsole.log String(a), String(b)\n"
+}
+
+// The web bundle and the nodeweb bundle both copy tool.js with `?file`, so
+// both write one file with equal contents. The build changes the source map
+// comment of the copy that it keeps, so the final text of that copy is not
+// the text of the file.
+const twice = {
+	'package.json': JSON.stringify({ name: 'twice-app', version: '1.0.0' }),
+	'tool.js': 'export const tool = 1\n//# sourceMappingURL=tool.js.map\n',
+	'client.imba': "import tool from './tool.js?file'\nconsole.log String(tool)\n",
+	'render.imba': "import tool from './tool.js?file'\nconsole.log String(tool)\n",
+	'server.imba': "import client from './client.imba?web'\nimport render from './render.imba?nodeweb'\nconsole.log 'v0', String(client), String(render)\n"
+}
+
 function write(folder, files) {
 	for (const [name, body] of Object.entries(files)) {
 		fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
@@ -103,12 +126,50 @@ const split = path.join(dir, 'split')
 const splitApp = { ...app, 'imbaconfig.json': JSON.stringify({ options: { ...options, nodeweb: { splitting: true } } }) }
 write(dir, app)
 write(split, splitApp)
+write(path.join(dir, 'collide'), collide)
+write(path.join(dir, 'twice'), twice)
 
 const env = { ...process.env, IMBA_CACHEDIR: path.join(dir, 'cache') }
 
 // Builds server.imba of `folder` into `folder/out`
 function build(folder, ...flags) {
 	return spawnSync(process.execPath, [imba, 'build', 'server.imba', '-o', 'out', ...flags], { cwd: folder, env, encoding: 'utf8', timeout: 120000 })
+}
+
+// Builds server.imba of `folder` in watch mode. After the first build, it
+// changes server.imba each second until a second build is done, the process
+// stops, or 90 seconds pass. Gives the state and the output of the process.
+// Only server.imba changes, so the web and nodeweb bundles give the results
+// of their first build again.
+function watchBuild(folder) {
+	return new Promise((resolve) => {
+		const child = spawn(process.execPath, [imba, 'build', 'server.imba', '-o', 'out', '-w'], { cwd: folder, env })
+		let text = ''
+		let edits = 0
+		let editor = null
+		const builds = () => (text.match(/built /g) || []).length
+		const finish = (state) => {
+			clearTimeout(timer)
+			clearInterval(editor)
+			child.removeAllListeners('exit')
+			child.kill()
+			resolve({ state, text })
+		}
+		const timer = setTimeout(() => finish('timeout'), 90000)
+		const read = (data) => {
+			text += data
+			if (builds() >= 2) return finish('built again')
+			if (builds() >= 1 && !editor) {
+				editor = setInterval(() => {
+					edits++
+					fs.writeFileSync(path.join(folder, 'server.imba'), twice['server.imba'].replace("'v0'", `'v${edits}'`))
+				}, 1000)
+			}
+		}
+		child.stdout.on('data', read)
+		child.stderr.on('data', read)
+		child.on('exit', (code) => finish('stopped with code ' + code))
+	})
 }
 
 // Runs a built file of the folder `out` with node and returns what it printed.
@@ -206,6 +267,25 @@ test('with splitting, a module in a shared chunk runs before the first import of
 	// (esbuild issue 399). reads-env.js is in a shared chunk, and env.js is
 	// in the entry file.
 	assert.strictEqual(chunked.seen, 'missing')
+})
+
+test('a build stops when two bundles write one file with different contents', () => {
+	const res = build(path.join(dir, 'collide'))
+	const text = res.stdout + res.stderr
+	assert.notStrictEqual(res.status, 0, 'the build did not stop: ' + text)
+	assert.match(text, /two bundles write \S*out\/sw\.worker\.js\S* with different contents/, text)
+	assert.match(text, /a\/sw\.imba\?serviceworker/, text)
+	assert.match(text, /b\/sw\.imba\?serviceworker/, text)
+})
+
+const watched = await watchBuild(path.join(dir, 'twice'))
+
+test('in watch mode, a build after a change of the server keeps a file that two bundles write with equal contents', () => {
+	assert.strictEqual(watched.state, 'built again', watched.text)
+	assert.doesNotMatch(watched.text, /different contents|TypeError/, watched.text)
+	const copies = find(path.join(dir, 'twice', 'out'), /(^|\/)tool\.[^/]*\.js$/)
+	assert.strictEqual(copies.length, 1, 'copies of tool.js: ' + copies)
+	assert.match(copies[0], /\/public\//, 'the copy is not in the public folder: ' + copies[0])
 })
 
 if (failed) {
