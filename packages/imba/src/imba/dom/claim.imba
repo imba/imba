@@ -790,8 +790,11 @@ def claimFinish
 	for el in claim.islands
 		delete el.setup
 	claim.islands = []
-	claimMount!
-	claimReplayInputs! if claim.inputs.length
+	try
+		claimMount!
+	finally
+		# also when a `mount` throws: the replay removes the marks
+		claimReplayInputs! if claim.inputs.length
 	if claim.deferred.length
 		unless claim.scheduled
 			claim.scheduled = yes
@@ -1004,10 +1007,19 @@ def keepAttribute name, set
 		return if this.##claimAt !== undefined and this.getAttribute(name) === String(value)
 		set.call(this,value)
 
+# Keeps the change that the visitor made in the claimed element `el` until
+# `claimReplayInputs` sends its events. The mark also applies after the cursor
+# of `el` ends, so a write in `mount` keeps the change too.
+def keepChange el
+	el.##claimKept = yes
+	claim.inputs.push(el) if claim.inputs.indexOf(el) == -1
+	return
+
 def keepInput set
 	return do(value)
+		return if this.##claimKept
 		if this.##claimAt !== undefined and isDirty(this)
-			claim.inputs.push(this) if claim.inputs.indexOf(this) == -1
+			keepChange(this)
 			return
 		set.call(this,value)
 
@@ -1026,8 +1038,8 @@ def nodeAfterHTML el, hash
 # claimed `details` with another state got it from the visitor: a click on its
 # summary, or a match of find in page.
 def keptOpen el, open
-	return no unless el.##claimAt !== undefined and el.open !== open
-	claim.inputs.push(el) if claim.inputs.indexOf(el) == -1
+	return no unless (el.##claimAt !== undefined or el.##claimKept) and el.open !== open
+	keepChange(el)
 	return yes
 
 # Content that a claimed element gets from `innerHTML`. The server nodes stay
@@ -1110,10 +1122,12 @@ def claimUnpatch
 # Sends the events of the changes that the visitor made before the claim:
 # `input` (and `change` for checkboxes, radio buttons and selects) for a form
 # control, so that a `bind` takes its value, and `toggle` for a `details`.
+# Removes the marks of `keepChange`.
 def claimReplayInputs
 	let list = claim.inputs
 	claim.inputs = []
 	for el in list
+		el.##claimKept = no
 		continue unless el.isConnected
 		if el isa global.HTMLDetailsElement
 			el.dispatchEvent(toggleEvent(el.open))
