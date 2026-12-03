@@ -59,6 +59,10 @@ def main
 		let states = files.filter(do $1.endsWith(np.join('src','imba','dom','claim-state.imba')))
 		assert.deepEqual states, [STATE]
 
+	await check "an import of imba/adopt without names gives the claim functions" do
+		let files = bundledFiles("import 'imba/adopt'\n\ntag app-root\n\t<self> <p> 'hello'\n\nimba.mount <app-root>\n")
+		assert files.includes(CLAIM), 'the bundle has no claim functions'
+
 	process.exit(1) if failed
 
 main!

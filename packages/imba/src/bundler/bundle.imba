@@ -780,18 +780,28 @@ export default class Bundle < Component
 			# esbuild reads the `sideEffects` field of package.json only for a path that
 			# it resolves itself. This resolver reads the field too, so that a runtime
 			# module that no code uses stays out of the bundle, as in other builds.
-			let sideEffectsByDir = {}
-			let sideEffects? = do(dir)
-				let value = sideEffectsByDir[dir]
-				return value if value != undefined
+			# The field of the package.json nearest to `dir`, and the folder of that
+			# package.json.
+			let fieldByDir = {}
+			let sideEffectsField = do(dir)
+				let field = fieldByDir[dir]
+				return field if field
 				let pkg = np.join(dir,'package.json')
 				if nfs.existsSync(pkg)
-					value = JSON.parse(nfs.readFileSync(pkg,'utf8')).sideEffects !== false
+					field = {dir: dir, value: JSON.parse(nfs.readFileSync(pkg,'utf8')).sideEffects}
 				elif np.dirname(dir) != dir
-					value = sideEffects?(np.dirname(dir))
+					field = sideEffectsField(np.dirname(dir))
 				else
-					value = yes
-				sideEffectsByDir[dir] = value
+					field = {dir: dir, value: yes}
+				fieldByDir[dir] = field
+
+			# A list in the field names the files that have side effects, by their
+			# path from the folder of the package.json.
+			let sideEffects? = do(file)
+				let field = sideEffectsField(np.dirname(file))
+				if field.value isa Array
+					return field.value.some(do np.resolve(field.dir,$1) == file)
+				field.value !== false
 
 			esb.onResolve(namespace: 'file', filter: /^\.\.?\//) do(args)
 				return unless runtimeFile?(args.importer)
@@ -799,7 +809,7 @@ export default class Bundle < Component
 				for ext in ['','.node.imba','.imba','.mjs','.js']
 					let file = base + ext
 					continue unless nfs.statSync(file, throwIfNoEntry: no)..isFile!
-					return sideEffects?(np.dirname(file)) ? {path: file} : {path: file, sideEffects: no}
+					return sideEffects?(file) ? {path: file} : {path: file, sideEffects: no}
 				return
 
 		# Main resolver for imba plugin. Checks for a bunch of different
