@@ -8,3 +8,6 @@ export def getReference owner, name, up, place
 
 export def getReferencePlace owner, name
 	null
+
+export def unit fn
+	fn!

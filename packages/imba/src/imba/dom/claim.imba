@@ -1,6 +1,8 @@
 # imba$stdlib=1
 import {hashString} from './hash'
 import {claim,claimDOM} from './claim-state'
+import {renderContext} from './context'
+import {commit} from '../scheduler'
 
 # The claim functions of `adopt`, which `import 'imba/adopt'` loads: the first
 # browser render of an adopted component takes the server nodes instead of
@@ -34,7 +36,8 @@ def pathOf node
 		el = el.parentNode
 	return parts.join(' > ')
 
-# Records a repair. `kind` is one of: element, text, comment, class, end, extra.
+# Records a repair. `kind` is one of: element, text, comment, class, end,
+# extra, html, unit.
 def claimNote kind, holder, want, got
 	claim.repaired++
 	if claim.dev
@@ -87,8 +90,14 @@ def sameClasses a, b
 	return yes
 
 # The node with the cursor for a node made under `node` (an element, a
-# fragment or a list), or null when `node` is not under adoption.
+# fragment or a list), or null when `node` is not under adoption. During the
+# run of a unit that waited, the first node made under the place of its call
+# site is the view root: it gets the cursor at the server node of the unit.
 def claimHolderFor node
+	if claim.unitAt and node == claim.unitPlace
+		let at = claim.unitAt
+		claim.unitAt = null
+		return at
 	let holder = node..#claimHolder
 	if holder and holder.##claimEnds and holder.##claimEnds.length
 		claimSettle(holder,node)
@@ -407,6 +416,9 @@ def claimDeferred
 	try
 		while claim.deferred.length
 			let c = claim.deferred.shift!
+			if c isa UnitWait
+				claimUnitTask(c)
+				continue
 			if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
 				continue
 			unless c.isConnected
@@ -620,15 +632,20 @@ def claimText el, text
 # Gives an adopted element the class of a new element: its static classes
 # `flags`. The render and other code then add their classes as they do in a
 # client render. A static class that the server HTML does not have is a repair.
-def claimClasses el, flags, svg
+# With `keep` (the view root of a unit that waited), the classes in the
+# `flags` of `el`, which its call site wrote before the run, stay.
+def claimClasses el, flags, svg, keep
 	let cur = el.getAttribute('class')
-	return if sameClasses(cur,flags)
+	return if !keep and sameClasses(cur,flags)
 	let have = cur ? cur.split(' ') : []
 	for name in (flags or '').split(' ')
 		if name and have.indexOf(name) == -1
 			claimNote('class',el,flags.trim!,el)
 			break
-	if flags
+	if keep and el.$flags
+		el.flags$ext = flags or ''
+		el.flagSync$!
+	elif flags
 		svg ? el.setAttribute('class',flags) : (el.className = flags)
 	else
 		el.removeAttribute('class')
@@ -643,7 +660,7 @@ def claimElement name, parent, flags, text, place, svg
 	let el = claimElementAt(holder,name)
 	if el
 		claimChildren(el)
-		claimClasses(el,flags,svg)
+		claimClasses(el,flags,svg,holder.#claimKeep)
 		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
 	else
 		el = make(name,null,flags,text)
@@ -743,18 +760,22 @@ def claimReference owner, name, place
 			claim.mounts.push(el) if at.mount
 	return el
 
-# The cursor of the server element of a reference that the render reads
-# before its place. A creation call under it takes that element.
-class ReferenceAt
-	# yes when the component of the reference took the element
-	mount = no
-
-	def constructor el
+# A cursor at the server element `el`, outside the cursor of its parent: a
+# creation call under it takes `el`. `keep`: see `claimClasses`.
+class ElementAt
+	def constructor el, keep = no
 		##claimAt = el
 		#claimParent = el.parentNode
+		#claimKeep = keep
 
 	get #claimHolder
 		self
+
+# The cursor of the server element of a reference that the render reads
+# before its place.
+class ReferenceAt < ElementAt
+	# yes when the component of the reference took the element
+	mount = no
 
 # The place for the creation call in the getter of the reference `name` of
 # `owner`: the place that `claimReference` gives, or, when the render reads
@@ -882,6 +903,126 @@ def claimDefer comp
 	claim.deferred.push(comp)
 	return yes
 
+# A render unit (`imba.unit`) whose `fn` waits for a later task. `ctx` is the
+# render context of its call site, `node` the server element of its view root.
+class UnitWait
+	def constructor fn, ctx, node
+		self.fn = fn
+		self.ctx = ctx
+		self.node = node
+		self.done = no
+
+# Calls the unit `fn` and returns its view root. Past the time budget of an
+# adoption render, when the server node of the view root is an element that is
+# not a component, it returns that element and `fn` runs in a later task.
+def claimUnit fn
+	let ctx = renderContext.context
+	let wait = ctx and ctx.#unitWait
+	# the call site renders again before the unit ran
+	return claimRunUnit(wait,fn) if wait
+	# in the run of a unit, a unit at the same place (a view that returns
+	# another view) runs at once
+	return fn! if claim.depth == 0 or !ctx or claim.unitAt or !claimOverBudget!
+	let holder = claimHolderFor(ctx._)
+	let node = holder and claimCursor(holder)
+	unless node isa global.HTMLElement and node.localName.indexOf('-') == -1 and !node.hasAttribute('is') and !node.##claimEarly
+		return fn!
+	holder.##claimAt = node.nextSibling
+	wait = ctx.#unitWait = new UnitWait(fn,ctx,node)
+	claim.deferred.push(wait)
+	claim.waiting++
+	claimHideClass(node)
+	return node
+
+# Removes the class of the server element `node` of a waiting unit. The
+# classes that its call site and other code then write go into the `flags` of
+# `node`, as for a new element. `#afterVisit`, the last call of the call site
+# on `node`, shows the server class again until the unit runs.
+def claimHideClass node
+	node.##claimClass = node.getAttribute('class')
+	node.removeAttribute('class')
+	node.#afterVisit = showClass
+	return
+
+# The `#afterVisit` of the server element of a waiting unit, for one visit of
+# its call site: the usual `#afterVisit` runs, then the server class shows again.
+const showClass = do(flags)
+	delete this.#afterVisit
+	this.#afterVisit(flags)
+	claimShowClass(this)
+
+# Shows the server class of a waiting unit again. `flags$ext` gets the server
+# class, so a change of the `flags` of `node` before the run keeps the server
+# classes.
+def claimShowClass node
+	let cls = node.##claimClass
+	return if cls === undefined
+	node.##claimClass = undefined
+	node.flags$ext = cls or '' if node.$flags
+	cls === null ? node.removeAttribute('class') : node.setAttribute('class',cls)
+	return
+
+# Calls `fn` for the waiting unit `wait` in claim mode: the view root takes
+# the server element of the unit. Returns the view root. When the view root is
+# another node (the view changed its root tag), the call site places it in the
+# next render of its parent.
+def claimRunUnit wait, fn
+	claimUnitDone(wait)
+	let node = wait.node
+	let outer = claim.depth == 0
+	# a run that starts outside `claimDeferred` (its call site renders again)
+	# has a new time budget and replaces the setters itself
+	claim.slice = global.performance.now! if outer and !claim.running
+	claimPatch! if outer
+	let mark = claim.holders.length
+	let done = no
+	let res
+	# a later `showClass` must not write the server class over the classes of the run
+	node.##claimClass = undefined
+	claim.unitAt = new ElementAt(node,yes)
+	claim.unitPlace = wait.ctx._
+	claim.depth++
+	renderContext.context = wait.ctx
+	try
+		res = fn!
+		done = yes
+	finally
+		claim.depth--
+		claim.unitAt = claim.unitPlace = null
+		# a view that made no tag did not take the context: in a task run, no
+		# call site clears it
+		renderContext.context = null if renderContext.context == wait.ctx
+		claimAbandon(mark) unless done
+		if outer
+			try
+				claimFinish!
+			finally
+				claimUnpatch! unless claim.running
+	claimNote('unit',node,describeNode(res),node) if res != node
+	return res
+
+# Marks the waiting unit `wait` as done: its call site renders as usual.
+def claimUnitDone wait
+	wait.done = yes
+	wait.ctx.#unitWait = null
+	claim.waiting--
+	return
+
+# Runs the waiting unit `wait` in its task. A unit whose server element is not
+# in the page any more does not run.
+def claimUnitTask wait
+	return if wait.done
+	unless wait.node.isConnected
+		claimUnitDone(wait)
+		return
+	try
+		# the parent renders again to place the other view root
+		commit! if claimRunUnit(wait,wait.fn) != wait.node
+	catch e
+		# the server nodes of the unit stay; the next entries go on
+		global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+	return
+
 ###
 Adopts the server element `el` of a component: its first render takes the
 server nodes instead of making new nodes. Later renders work as usual.
@@ -935,7 +1076,8 @@ export def adopt el, o = {}
 claim.holders = []
 # components to mount when the adoption ends, in claim order
 claim.mounts = []
-# adopted components whose first render waits for a later task
+# adopted components whose first render waits for a later task, and units
+# that wait (`UnitWait`), in claim order
 claim.deferred = []
 # time budget of one task, in milliseconds (Infinity: no deferral)
 claim.budget = Infinity
@@ -966,6 +1108,10 @@ claim.refPlace = null
 # the number of server elements that a getter took before the place of the
 # reference
 claim.early = 0
+# during the run of a unit that waited: the cursor for its view root, and the
+# place of its call site (see `claimHolderFor`)
+claim.unitAt = null
+claim.unitPlace = null
 
 claim.insert = claimInsert
 claim.before = claimBefore
@@ -982,6 +1128,7 @@ claim.endList = claimListEnd
 claim.endItem = claimItemEnd
 claim.commit = claimCommit
 claim.defer = claimDefer
+claim.unit = claimUnit
 
 let instance = global.imba ||= {}
 instance.adopt = adopt
