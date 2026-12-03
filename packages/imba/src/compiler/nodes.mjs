@@ -16778,6 +16778,10 @@ class TagContent extends TagLike {
       return value.c(this._o);
     }
 
+    if (this.parent() instanceof TagLoopFragment) {
+      return this.loopItemJS(value);
+    }
+
     if (
       this.parent() instanceof TagSwitchFragment ||
       (this._tvar &&
@@ -16920,6 +16924,54 @@ class TagContent extends TagLike {
         );
       }
     }
+
+    return "(" + parts.join(",") + ")";
+  }
+
+  // Compiles the value as the next item of the keyed list of the loop. The
+  // list keeps one node for each item. A call gets a render context for each
+  // item, so that the tags that it makes are kept for each item.
+  loopItemJS(value) {
+    let loop = this.parent();
+    let isCall = value instanceof Call || value instanceof BangCall;
+    let parts = [];
+
+    if (isCall) {
+      parts.push(
+        "" +
+          loop.cvar() +
+          "[" +
+          this.gsym("#getDynamicContext") +
+          "](" +
+          this.osym("$") +
+          "," +
+          loop.kvar() +
+          ")",
+      );
+    }
+
+    parts.push("" + this.vvar() + "=" + value.c(this._o));
+
+    if (isCall) {
+      parts.push("" + this.runtime().renderContext + ".context=null");
+    }
+
+    parts.push(
+      "" +
+        this.ref() +
+        this.domCall("placeItem") +
+        "(" +
+        this.vvar() +
+        "," +
+        loop.cvar() +
+        "[" +
+        this.gsym("#getContext") +
+        "](" +
+        this.osym() +
+        ")," +
+        loop.kvar() +
+        "++)",
+    );
 
     return "(" + parts.join(",") + ")";
   }

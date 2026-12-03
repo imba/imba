@@ -1,5 +1,5 @@
 # imba$stdlib=1
-import {createComment} from './core'
+import {createComment,createTextNode,Comment,Text} from './core'
 import {Fragment} from './fragment'
 import {claim} from './claim-state'
 import {RenderContext} from './context'
@@ -74,6 +74,34 @@ class KeyedTagFragment < Fragment
 			if changed == -1
 				self.changes.delete(item)
 		return
+
+	# Places `item`, a value of the loop body that is not a tag, as the item
+	# `index` of the list, with the rules of `#placeChild`: `null` and
+	# `undefined` give an empty comment, a node stays as it is, and another
+	# value gives a text node. `cache` keeps the node of each index for one
+	# place in the loop body.
+	def #placeItem item, cache, index
+		let prev = cache.get(index)
+		let node = prev
+		if item != null and typeof item == 'object' and !item.#insertInto
+			item = String(item)
+
+		if claim.depth and prev === undefined and #claimHolder
+			node = claim.place(self,item)
+		elif item == null
+			node = createComment('') unless prev isa Comment
+		elif typeof item != 'object'
+			let text = String(item)
+			if prev isa Text
+				prev.textContent = text unless prev.textContent === text
+			else
+				node = createTextNode(text)
+		else
+			node = item
+
+		cache.set(index,node) unless node === prev
+		push(node,index)
+		return node
 
 	def insertChild item, index, prevIndex
 		let par = parentNode
