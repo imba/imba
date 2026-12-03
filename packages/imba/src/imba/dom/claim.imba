@@ -4,6 +4,7 @@ import {classNames} from './flags'
 import {claim,claimDOM} from './claim-state'
 import {renderContext} from './context'
 import {commit} from '../scheduler'
+import {later} from '../turn.mjs'
 
 # The claim functions of `adopt`, which `import 'imba/adopt'` loads: the first
 # browser render of an adopted component takes the server nodes instead of
@@ -794,21 +795,37 @@ def claimFinish
 	if claim.deferred.length
 		unless claim.scheduled
 			claim.scheduled = yes
-			global.setTimeout(claimDeferred,0)
+			later(claimDeferred)
 	else
 		claim.markers = null
 		claim.early = 0
 	return
 
-# Whether the current task has used its time budget.
+# Starts the time budget of the current task. The budget is for all claim
+# work of the task, also in the renders of other code. A later task has a
+# new budget: `claimTaskEnd` runs in a later task.
+def claimBudget
+	claim.slice = global.performance.now!
+	claim.ended = no
+	later(claimTaskEnd) if claim.budget < Infinity
+	return
+
+def claimTaskEnd
+	claim.ended = yes
+	return
+
+# Whether the current task has used its time budget. The first check in a
+# later task starts the budget of that task.
 def claimOverBudget
-	claim.budget < Infinity and (global.performance.now! - claim.slice) > claim.budget
+	return no if claim.budget == Infinity
+	claimBudget! if claim.ended
+	(global.performance.now! - claim.slice) > claim.budget
 
 # Renders the parts that wait (components and render units), in tree order. A
 # task renders at least one of them, and ends when it has used its time budget.
 # The setters stay replaced for the whole task, not for each part.
 def claimDeferred
-	claim.slice = global.performance.now!
+	claimBudget!
 	claim.running = yes
 	claimPatch!
 	try
@@ -817,24 +834,11 @@ def claimDeferred
 			if c isa UnitWait
 				claimUnitTask(c)
 			else
-				# the class of `c` shows at the end of its render, or at the end of
-				# this task when its commit does not render
-				c.##claimWait = no
-				if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
-					continue
-				unless c.isConnected
-					claimRelease(c)
-					continue
-				claim.mounts.push(c)
-				try
-					c.commit!
-				catch e
-					# the server nodes of `c` stay; the next parts go on
-					global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+				claimRenderWaiting(c)
 			if claim.deferred.length and claimOverBudget!
 				claimEndClasses(0,null,yes)
 				claimMount! if claim.mounts.length
-				global.setTimeout(claimDeferred,0)
+				later(claimDeferred)
 				return
 		# a component whose commit did not render mounts now
 		claimEndClasses(0,null,yes)
@@ -848,14 +852,73 @@ def claimDeferred
 		claim.scheduled = no
 	finally
 		claim.running = no
+		# the task of the step ends here: the render of a frame can run before
+		# the message of `claimTaskEnd`, and has a new budget
+		claim.ended = yes
 		claimUnpatch!
 	claimDone!
 	return
 
-# Calls the `done` functions of the adoptions when no part waits and no claim
-# render runs.
+# Renders the waiting component `c` the first time, in a step or for an event
+# (`claimAround`). Its class shows at the end of its render, or at the end of
+# the step when its commit does not render.
+def claimRenderWaiting c
+	if c.##claimWait
+		c.##claimWait = no
+		claim.waiting--
+	return if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
+	unless c.isConnected
+		claimRelease(c)
+		return
+	claim.mounts.push(c)
+	try
+		c.commit!
+	catch e
+		# the server nodes of `c` stay; the next parts go on
+		global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+	return
+
+# The events whose target makes the waiting parts around it render at once.
+const TARGET_EVENTS = ['pointerdown','mousedown','touchstart','click','auxclick','dblclick','contextmenu','keydown','beforeinput','focus','focusin','dragstart','submit']
+
+# Adds or removes the listeners for `TARGET_EVENTS` on `window`. They listen
+# in the capture phase, so they run before the listeners of the page nodes.
+def claimListen on
+	return if claim.listening == on
+	claim.listening = on
+	for type in TARGET_EVENTS
+		if on
+			global.window.addEventListener(type,claimAround,{capture: yes, passive: yes})
+		else
+			global.window.removeEventListener(type,claimAround,{capture: yes})
+	return
+
+# Renders at once the waiting parts that contain the target of the event `e`,
+# outer part first, so that the handlers of their render get the event. The
+# parts mount before the event goes on.
+def claimAround e
+	let part
+	while part = claimOuterWait(e.target)
+		let wait = part.##claimWait
+		wait isa UnitWait ? claimUnitTask(wait) : claimRenderWaiting(part)
+	return
+
+# The outermost waiting part that contains `node`: a component, or the server
+# element of a unit.
+def claimOuterWait node
+	let part = null
+	while node
+		part = node if node.##claimWait
+		node = node.parentNode
+	return part
+
+# Ends the adoption when no part waits and the claim does not replace the
+# setters any more: removes the listeners of `claimListen`, and calls the
+# functions of the option `done` of `adopt`.
 def claimDone
-	return if claim.depth or claim.running or claim.deferred.length or !claim.done.length
+	return if claim.depth or claim.running or claim.deferred.length
+	claimListen(no)
+	return unless claim.done.length
 	let list = claim.done
 	claim.done = []
 	for fn in list
@@ -879,12 +942,17 @@ def claimResult start
 # Renders the component `comp` the first time, in claim mode.
 def claimCommit comp
 	let outer = claim.depth == 0
-	# a render that starts outside `claimDeferred` has a new time budget
-	claim.slice = global.performance.now! if outer and !claim.running
 	claimPatch! if outer
 	let mark = claim.holders.length
 	let classMark = claim.classes.length
 	let done = no
+	# A component that waits for a later task renders here when another render
+	# reaches it first, for example a render of its parent after `imba.commit`.
+	# It mounts at the end of this render.
+	if comp.##claimWait
+		comp.##claimWait = no
+		claim.waiting--
+		claim.mounts.push(comp)
 	claim.depth++
 	claim.holders.push(comp)
 	comp.__F |= $EL_RENDERING$
@@ -1480,11 +1548,14 @@ def claimAheadText ctx, text, swap
 
 # Whether the first render of the adopted component `comp` waits for a later
 # task, because the current task has used its time budget. Its server nodes
-# and its server class stay as they are until that task.
+# and its server class stay as they are until that task. A component that
+# waits already keeps its place in the list.
 def claimDefer comp
 	return no unless claimOverBudget!
-	comp.##claimWait = yes
-	claim.deferred.push(comp)
+	unless comp.##claimWait
+		comp.##claimWait = yes
+		claim.waiting++
+		claim.deferred.push(comp)
 	return yes
 
 # A render unit (`imba.unit`) whose `fn` waits for a later task. `ctx` is the
@@ -1502,8 +1573,10 @@ class UnitWait
 def claimUnit fn
 	let ctx = renderContext.context
 	let wait = ctx and ctx.#unitWait
-	# the call site renders again before the unit ran
-	return claimRunUnit(wait,fn) if wait
+	# the call site renders again before the unit ran: past the time budget of
+	# the task, the unit keeps waiting
+	if wait
+		return claimOverBudget! ? wait.node : claimRunUnit(wait,fn)
 	# in the run of a unit, a unit at the same place (a view that returns
 	# another view) runs at once
 	return fn! if claim.depth == 0 or !ctx or claim.unitAt or !claimOverBudget!
@@ -1518,7 +1591,8 @@ def claimUnit fn
 	# `node` keeps its server class until the unit ran. The classes that its
 	# call site and other code write go into the held class, as for a new element.
 	claimHoldClass(node,'')
-	node.##claimWait = yes
+	# `claimAround` finds the waiting unit from its element
+	node.##claimWait = wait
 	return node
 
 # Calls `fn` for the waiting unit `wait` in claim mode: the view root takes
@@ -1530,8 +1604,7 @@ def claimRunUnit wait, fn
 	let node = wait.node
 	let outer = claim.depth == 0
 	# a run that starts outside `claimDeferred` (its call site renders again)
-	# has a new time budget and replaces the setters itself
-	claim.slice = global.performance.now! if outer and !claim.running
+	# replaces the setters itself
 	claimPatch! if outer
 	let mark = claim.holders.length
 	let classMark = claim.classes.length
@@ -1606,8 +1679,10 @@ Options:
 export def adopt el, o = {}
 	claim.dev = !!o.dev
 	claim.budget = o.budget ?? Infinity
-	claim.slice = global.performance.now!
+	claimBudget!
 	let start = {claimed: claim.claimed, created: claim.created, repaired: claim.repaired, report: claim.report.length}
+	# while parts wait, an event renders the parts around its target at once
+	claimListen(yes) if claim.budget < Infinity
 
 	unless el.__F & $EL_INITED$
 		openCursor(el)
@@ -1647,11 +1722,15 @@ claim.mounts = []
 # adopted components whose first render waits for a later task, and units
 # that wait (`UnitWait`), in claim order
 claim.deferred = []
-# time budget of one task, in milliseconds (Infinity: no deferral)
+# the time budget of one task in milliseconds (Infinity: no deferral), the
+# start of the budget of the current task, and whether that task ended
 claim.budget = Infinity
 claim.slice = 0
+claim.ended = no
 claim.scheduled = no
 claim.running = no
+# whether the listeners of `claimListen` are on `window`
+claim.listening = no
 # with dev, each repair adds an entry to report
 claim.dev = no
 claim.report = []
@@ -1708,6 +1787,7 @@ claim.commit = claimCommit
 claim.defer = claimDefer
 claim.holdClasses = claimHoldClasses
 claim.unit = claimUnit
+claim.around = claimAround
 
 let instance = global.imba ||= {}
 instance.adopt = adopt

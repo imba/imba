@@ -7,6 +7,13 @@ $node$ import {writeHTML} from 'imba'
 
 const S = {}
 
+# Calls the view `kind` of `target` through a unit, then adds the class
+# `o<kind>` to the view root, as an app can do after a view call.
+def viewOf target, kind
+	let el = imba.unit do target.view(kind)
+	el.flags.add("o{kind}") if el and el.flags
+	return el
+
 class Item
 	def constructor id, title
 		self.id = id
@@ -35,18 +42,20 @@ class Item
 	def row
 		<li.row .active=S.active> title
 
+	# A view with a unit in its template.
+	def group
+		<div.group>
+			<h2> title
+			<viewOf(self,'chip') .gc>
+
+	def chip
+		<span.chip> title
+
 def reset
 	Object.assign(S,{hits: 0, viewHits: 0, calls: 0, tasks: 0, inTask: no, on: yes, active: yes})
 	S.items = [new Item(1,'One'), new Item(2,'Two'), new Item(3,'Three')]
 	S.item = new Item(9,'Nine')
 	return S
-
-# Calls the view `kind` of `target` through a unit, then adds the class
-# `o<kind>` to the view root, as an app can do after a view call.
-def viewOf target, kind
-	let el = imba.unit do target.view(kind)
-	el.flags.add("o{kind}") if el and el.flags
-	return el
 
 # A unit in an element. The call site has a static class, a dynamic class, an
 # attribute and a handler. The tag has a style scope, so the call site also
@@ -71,6 +80,14 @@ tag u-list
 			<ul.k> for item in S.items
 				<viewOf(item,'row') .kr key=item.id>
 
+# A unit whose view has a unit in its template.
+tag u-group
+	css .c d:block
+	def render
+		<self>
+			<div.c>
+				<viewOf(S.item,'group') .g>
+
 # The runs: the id of the element of the run, the root tag, the time budget of
 # the adoption (null: no budget), and the number of units of the page.
 const RUNS = [
@@ -80,9 +97,17 @@ const RUNS = [
 	['list', 'u-list', null, 6]
 ]
 
+# The taps: the id of the element of the run, the root tag, the selector of
+# the element that the visitor clicks right after `adopt` while the units
+# wait, and the number of view calls in the click. The time budget is below 0.
+const TAPS = [
+	['tap', 'u-basic', '.a > .page', 1]
+	['tap-group', 'u-group', '.gc', 2]
+]
+
 export def server
 	let body = ''
-	for [id,name] in RUNS
+	for [id,name] in RUNS.concat(TAPS,[['again','u-list']])
 		reset!
 		body += "<div id=\"{id}\" data-root=\"app\">{writeHTML(<{name}>,adoptable: yes).html}</div>"
 	return {body: body, attributes: {'data-imba-adopt': ''}}
@@ -193,3 +218,115 @@ for [id,name,budget,units] in RUNS
 		test "the run has no error" do
 			let r = await result(id,name,budget)
 			eq r.errors, []
+
+# Adopts the server HTML in the element `id` with a time budget below 0, and
+# clicks the element `selector` before the first later task. Then it compares
+# the page with a client render.
+def runTap id, name, selector
+	reset!
+	let app = global.document.getElementById(id)
+	let root = app.firstElementChild
+	let fresh = global.document.createElement('div')
+	global.document.body.appendChild(fresh)
+	let errors = trapErrors!
+	let res = {}
+	try
+		let ended = adoptAndWait(adopt,root,{dev: yes, budget: -1})
+		res.callsAtAdopt = S.calls
+		root.querySelector(selector).click!
+		res.tapCalls = S.calls - res.callsAtAdopt
+		res.hits = [S.hits,S.viewHits]
+		let result = await ended
+		await frame!
+		res.kinds = result.report.map(do $1.kind)
+		imba.mount(<{name}>,fresh)
+		res.difference = difference(ser(app),ser(fresh))
+	finally
+		app.remove!
+		fresh.remove!
+		await imba.commit!
+		res.errors = errors.stop!
+	return res
+
+const taps = {}
+def tapResult id, name, selector
+	taps[id] ||= runTap(id,name,selector)
+
+for [id,name,selector,calls] in TAPS
+	describe "a click in {name} while its units wait" do
+		test "the units that contain the target run in the click" do
+			let r = await tapResult(id,name,selector)
+			eq r.callsAtAdopt, 0
+			eq r.tapCalls, calls
+
+		if name == 'u-basic'
+			test "the handlers of the call site and of the view get the click" do
+				let r = await tapResult(id,name,selector)
+				eq r.hits, [1,1]
+
+		test "the dev report is empty" do
+			let r = await tapResult(id,name,selector)
+			eq r.kinds, []
+
+		test "the page equals a client render" do
+			let r = await tapResult(id,name,selector)
+			eq r.difference, null
+
+		test "the run has no error" do
+			let r = await tapResult(id,name,selector)
+			eq r.errors, []
+
+# The root renders again right after `adopt`, while its units wait. The time
+# budget is below 0, so the units keep waiting for the later tasks of the
+# adoption.
+def runAgain
+	reset!
+	let app = global.document.getElementById('again')
+	let root = app.firstElementChild
+	let fresh = global.document.createElement('div')
+	global.document.body.appendChild(fresh)
+	let errors = trapErrors!
+	let res = {}
+	try
+		let ended = adoptAndWait(adopt,root,{dev: yes, budget: -1})
+		res.callsAtAdopt = S.calls
+		root.render!
+		res.callsAtRender = S.calls
+		let result = await ended
+		res.calls = S.calls
+		await frame!
+		res.kinds = result.report.map(do $1.kind)
+		imba.mount(<u-list>,fresh)
+		res.difference = difference(ser(app),ser(fresh))
+	finally
+		app.remove!
+		fresh.remove!
+		await imba.commit!
+		res.errors = errors.stop!
+	return res
+
+let again = null
+def againResult
+	again ||= runAgain!
+
+describe "a render of the root of u-list while its units wait" do
+	test "past the time budget, the render calls no view, and the units keep waiting" do
+		let r = await againResult!
+		eq r.callsAtAdopt, 0
+		eq r.callsAtRender, 0
+
+	test "the later tasks of the adoption call each view one time" do
+		let r = await againResult!
+		eq r.calls, 6
+
+	test "the dev report is empty" do
+		let r = await againResult!
+		eq r.kinds, []
+
+	test "the page equals a client render" do
+		let r = await againResult!
+		eq r.difference, null
+
+	test "the run has no error" do
+		let r = await againResult!
+		eq r.errors, []

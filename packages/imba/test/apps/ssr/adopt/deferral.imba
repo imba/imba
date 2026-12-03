@@ -57,6 +57,9 @@ def deferral id, budget, render
 		res.lessons = lessons.length
 		res.renderedAtEnd = rendered(lessons)
 		res.mountedAtEnd = mounted(lessons)
+		let sections = Array.from(root.querySelectorAll('a-section'))
+		res.sections = sections.length
+		res.sectionsMounted = mounted(sections)
 		res.created = created!
 		res.total = before.length
 		res.kept = before.filter(do $1.isConnected and root.contains($1)).length
@@ -102,6 +105,10 @@ for [id,budget,render] in RUNS
 			let r = await result(id,budget,render)
 			eq r.renderedAtEnd, r.lessons
 			eq r.mountedAtEnd, r.lessons
+
+		test "at the end, each section mounted" do
+			let r = await result(id,budget,render)
+			eq r.sectionsMounted, r.sections
 
 		if render
 			test "a component that rendered has no _ssr_ class" do
