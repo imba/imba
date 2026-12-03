@@ -1128,8 +1128,10 @@ export def adopt el, o = {}
 		openCursor(el)
 		el.#__init__!
 		el.##inited!
-	el.classList.remove('_ssr_')
-	el.flags$ext = el.className
+	# The root gets the class of a new root, which has no classes from a call
+	# site. Its render then adds its classes, as in a client render.
+	el.flag$('')
+	el.removeAttribute('class') unless el.className.trim!
 	Object.assign(el,o.props) if o.props
 	el.__F |= $EL_SCHEDULE$ unless o.schedule === no
 	claim.mounts.push(el)
