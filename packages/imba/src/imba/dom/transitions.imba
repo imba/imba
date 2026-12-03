@@ -117,9 +117,13 @@ export class Easer < Emitter
 		if mode
 			#mode = mode
 		return self unless #enabled =? yes
-		# TODO support attach/detach deopt api
-		dom.#insertInto = #insertInto.bind(self)
-		dom.#removeFrom = #removeFrom.bind(self)
+		# A server render has no transition. It writes the state at the end
+		# of the transition, so on the server the element inserts and removes
+		# at once.
+		if $web$
+			# TODO support attach/detach deopt api
+			dom.#insertInto = #insertInto.bind(self)
+			dom.#removeFrom = #removeFrom.bind(self)
 		flags.add('_ease_')
 
 	def disable

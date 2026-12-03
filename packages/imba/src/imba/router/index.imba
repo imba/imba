@@ -105,9 +105,8 @@ export class Router < EventEmitter
 		history.currentStates
 
 	set state value
-		if $web$
-			state.data = value
-			state.save!
+		state.data = value
+		state.save!
 		return
 
 	get ctx
