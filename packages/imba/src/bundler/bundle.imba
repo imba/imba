@@ -27,6 +27,7 @@ import Component from './component'
 import {SourceMapper} from '../compiler/sourcemapper'
 import * as smc from 'sourcemap-codec'
 import Watcher from './watcher'
+import {buildRuleIndex} from './rule-index'
 
 let BUNDLE_COUNTER = 0
 
@@ -1580,6 +1581,22 @@ export default class Bundle < Component
 				let name = "index.{hash}.css"
 				let path = np.resolve(fs.cwd,esoptions.outdir,assetsDir or '.',name)
 
+				# The rules of the sheet with the names that each one needs, for the
+				# page CSS of a server render (rulesFor in imba/src/imba/assets.imba).
+				# It is not public: only the server reads it.
+				let rulesPath = np.resolve(fs.cwd,esoptions.outdir,"index.{hash}.rules.json")
+				let rules = {
+					#type: 'output'
+					_: 'output'
+					type: 'json'
+					public: no
+					path: rulesPath
+					fullpath: rulesPath
+					hash: hash
+					virtual: no
+					#contents: JSON.stringify(buildRuleIndex(body,name))
+				}
+
 				smap.file = name
 
 				if esoptions.sourcemap
@@ -1601,9 +1618,10 @@ export default class Bundle < Component
 				}
 
 				asset.asset = asset
+				asset.#rules = rules
 				builder.entries['*?css'] = asset
 				ins['*?css'] = asset
-				assets.push(asset)
+				assets.push(asset,rules)
 
 				if esoptions.sourcemap
 					smap.mappings = smc.encode(smap.raw)
@@ -1632,6 +1650,7 @@ export default class Bundle < Component
 				url: asset.url
 				path: asset.fullpath
 			}
+			obj.rules = asset.#rules.fullpath if asset.#rules
 
 		for asset in assets when asset.url and asset.imports
 			continue if asset.type == 'map'

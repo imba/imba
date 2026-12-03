@@ -820,6 +820,12 @@ const contextHandler =
 				val = ctx[name]
 		return val
 
+# The characters between two class names in a class attribute value.
+const CLASS_SEPARATORS = /[\t\n\f\r ]+/
+
+# True for the character codes that the HTML standard reads as white space.
+const isHTMLSpace = do(code) code == 32 or code == 10 or code == 9 or code == 12 or code == 13
+
 # Collects the HTML that the #writeHTML methods of the nodes append to `html`.
 export class HTMLWriter
 	html = ''
@@ -842,6 +848,103 @@ export class HTMLWriter
 	# The options that have the `selected` attribute in the HTML, by select
 	# element (see writtenSelection).
 	selections = null
+	# When the writer collects names (writeHTML, renderStream): the class names
+	# and the tag names with a dash that the HTML has, and the class attribute
+	# values that addNames has read. Else null.
+	classes = null
+	tags = null
+	classTexts = null
+
+	# Starts to collect the names of the elements that the writer writes.
+	def collect
+		classes = new Set
+		tags = new Set
+		classTexts = new Set
+		self
+
+	# Adds the names of an element. `cls` is its class attribute value, or null.
+	def addNames tag, cls
+		tags.add(tag) if tag.indexOf('-') > 0
+		if cls and !classTexts.has(cls)
+			classTexts.add(cls)
+			for name in cls.split(CLASS_SEPARATORS) when name
+				classes.add(name)
+		return
+
+	# The collected names as {classes, tags}, two arrays of strings.
+	get names
+		{classes: Array.from(classes), tags: Array.from(tags)}
+
+# The index of the first character at or after `i` that is not white space.
+const skipHTMLSpace = do(html,i)
+	while i < html.length and isHTMLSpace(html.charCodeAt(i))
+		i++
+	return i
+
+# The index of the first character at or after `i` that ends a tag name or an
+# attribute name: white space, `/` or `>`, and `=` when `equals` is yes.
+const htmlNameEnd = do(html,i,equals)
+	while i < html.length
+		let code = html.charCodeAt(i)
+		break if isHTMLSpace(code) or code == 47 or code == 62 or (equals and code == 61)
+		i++
+	return i
+
+# Adds the names of the elements of an HTML text to `out` (see
+# HTMLWriter#addNames). The text of an element that the browser reads as text,
+# such as a script, is not read.
+def collectHTMLNames out, html
+	let len = html.length
+	let i = 0
+	while (i = html.indexOf('<',i)) >= 0
+		if html.startsWith('<!--',i)
+			i = html.indexOf('-->',i + 4)
+			return if i == -1
+			i += 3
+			continue
+		i++
+		let code = html.charCodeAt(i)
+		# a start tag starts with an ASCII letter
+		continue unless (code >= 97 and code <= 122) or (code >= 65 and code <= 90)
+		let end = htmlNameEnd(html,i,no)
+		let tag = html.slice(i,end).toLowerCase!
+		let cls = null
+		i = end
+		# the attributes, up to the end of the start tag
+		while i < len
+			code = html.charCodeAt(i)
+			if code == 62 # >
+				i++
+				break
+			if isHTMLSpace(code) or code == 47 # /
+				i++
+				continue
+			end = htmlNameEnd(html,i,yes)
+			let attr = html.slice(i,end)
+			i = skipHTMLSpace(html,end)
+			continue unless html.charCodeAt(i) == 61 # =
+			i = skipHTMLSpace(html,i + 1)
+			let quote = html[i]
+			let value
+			if quote == '"' or quote == "'"
+				end = html.indexOf(quote,i + 1)
+				end = len if end == -1
+				value = html.slice(i + 1,end)
+				i = end + 1
+			else
+				end = i
+				while end < len and !isHTMLSpace(html.charCodeAt(end)) and html.charCodeAt(end) != 62
+					end++
+				value = html.slice(i,end)
+				i = end
+			cls = value if attr.length == 5 and attr.toLowerCase! == 'class'
+		out.addNames(tag,cls)
+		if textOnlyElements[tag]
+			let close = new RegExp('</' + tag,'ig')
+			close.lastIndex = i
+			return unless close.test(html)
+			i = close.lastIndex
+	return
 
 # The server render slice that runs now (renderStream). During a slice,
 # Component#commit leaves a component unrendered when the slice is past its
@@ -1480,16 +1583,21 @@ export def createSlotStart slot
 	new SlotStart(slot)
 
 ###
-Gives the HTML of `node` in an object: {html}. For an element, the HTML is the
-text of `String(node)`. With `adoptable: yes`, the HTML also has the adoption
-marks, which `adopt` of `imba/adopt` reads in the browser. The `adoptable`
-option is experimental, as `imba/adopt` is.
+Gives the HTML of `node` and the names that the CSS rules of a page can need:
+{html, names}. For an element, the HTML is the text of `String(node)`.
+`names.classes` holds each class name of the HTML, and `names.tags` each tag
+name with a dash, one time each, in the order of their first use. The names
+include the elements of the HTML that an `innerHTML` value sets. With
+`adoptable: yes`, the HTML also has the adoption marks, which `adopt` of
+`imba/adopt` reads in the browser. The `adoptable` option is experimental, as
+`imba/adopt` is.
 ###
 export def writeHTML node, o = {}
 	let out = new HTMLWriter
 	out.adoptable = !!o.adoptable
+	out.collect!
 	writeNode(node,out,null)
-	return {html: out.html}
+	return {html: out.html, names: out.names}
 
 # Renders a component that renderStream deferred, before a writer writes it.
 def renderDeferred comp
@@ -1897,7 +2005,9 @@ export class Element < Node
 		# one string, as two adjacent texts are: together they can end the element.
 		if html and (name == 'script' or name == 'style') and self.childNodes.length
 			return writeChildren(self,out,0,name,String(html))
-		out.html += html if html
+		if html
+			out.html += html
+			collectHTMLNames(out,String(html)) if out.classes and !textOnlyElements[name]
 		# `imba.adopt` takes the nodes after this comment for the nodes after the HTML
 		out.html += '<!--/' + hash + '-->' if hash and self.childNodes.length and !textOnlyElements[name]
 		writeChildren(self,out,0,name)
@@ -1935,6 +2045,7 @@ export class Element < Node
 
 		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
 		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
+		out.addNames(typ,cls) if out.classes
 		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + adoptId + '"' if adoptId
@@ -2735,7 +2846,8 @@ example to wait for a socket), the next slice also waits for it. With
 `adoptable: yes`, the HTML has the adoption marks, as in `writeHTML`. The
 chunks together are the HTML that `writeHTML` gives with the same option, when
 no render uses state that a later render changes. Returns {slices, longest,
-first, total} in ms.
+first, total, names}: the times in ms, and the names of the HTML as `writeHTML`
+gives them.
 ###
 export def renderStream create, write, o = {}
 	let budget = o.budget ?? 5
@@ -2743,6 +2855,7 @@ export def renderStream create, write, o = {}
 	let deferred = new Set
 	let out = new HTMLWriter
 	out.adoptable = !!o.adoptable
+	out.collect!
 	out.deferred = deferred
 	out.frames = []
 	let t0 = global.performance.now!
@@ -2823,7 +2936,7 @@ export def renderStream create, write, o = {}
 			await waiting
 	finally
 		endSlice!
-	return {slices: slices, longest: longest, first: first, total: global.performance.now! - t0}
+	return {slices: slices, longest: longest, first: first, total: global.performance.now! - t0, names: out.names}
 
 global.#dom = {
 	Location: Location
