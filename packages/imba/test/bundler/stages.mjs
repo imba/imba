@@ -14,6 +14,7 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const imba = path.resolve(__dirname, '..', '..', 'bin', 'imba')
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'imba-stages-')))
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
 
 const push = (name) => `(global.LOG ||= []).push '${name}'\n`
 
@@ -187,8 +188,6 @@ test('the build warns for top-level code that schedules work, but not in an entr
 	assert.match(logs.zero, /timer\.imba:5:0/)
 	assert.strictEqual(logs.plain.split(WARNING).length - 1, 0, logs.plain)
 })
-
-fs.rmSync(dir, { recursive: true, force: true })
 
 if (failed) {
 	console.error(failed + ' test(s) failed')
