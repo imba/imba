@@ -125,19 +125,47 @@ def claimHolderFor node
 		claimSettle(holder,node)
 	return holder
 
+# Whether the element `el` has all class names of the class string `flags`.
+def hasClasses el, flags
+	return yes unless flags
+	let have = String(el.getAttribute('class') or '').split(/\s+/)
+	for name in String(flags).split(/\s+/)
+		return no if name and have.indexOf(name) == -1
+	return yes
+
 # Takes the element at the cursor of `holder` when its tag name is `name`
-# (and its `is` attribute is `isName`).
-def claimElementAt holder, name, isName
+# (and its `is` attribute is `isName`). When the element at the cursor has
+# another tag name, the claim can take the next server node (see
+# `claimPastExtra`). `flags`: the static classes of the creation call.
+def claimElementAt holder, name, isName, flags
 	let at = claimCursor(holder)
 	if at and at.nodeType == 1 and at.localName == name
-		# only its getter takes the server element of a reference that the
-		# render reads before its place (see claimReferencePlace)
-		return null if claim.early and at.##claimEarly and at.##claimEarly != holder
-		if !isName or at.getAttribute('is') == isName
-			holder.##claimAt = claimAfter(holder,at)
-			claim.claimed++
-			return at
-	return null
+		return null unless claimFree(holder,at,isName)
+	else
+		at = claimPastExtra(holder,at,name,isName,flags)
+		return null unless at
+	holder.##claimAt = claimAfter(holder,at)
+	claim.claimed++
+	return at
+
+# Whether a creation call under `holder` can take the server element `el`
+# that has its tag name, with the `is` attribute `isName`.
+def claimFree holder, el, isName
+	# only its getter takes the server element of a reference that the
+	# render reads before its place (see claimReferencePlace)
+	return no if claim.early and el.##claimEarly and el.##claimEarly != holder
+	return !isName or el.getAttribute('is') == isName
+
+# When the server element `at` has another tag name than `name`, and the next
+# server node has the tag name `name` and the static classes `flags`, no
+# render places `at`: removes `at` and returns the next node. Else null.
+def claimPastExtra holder, at, name, isName, flags
+	return null unless at and at.nodeType == 1 and !(claim.early and at.##claimEarly)
+	let next = claimAfter(holder,at)
+	return null unless next and next.nodeType == 1 and next.localName == name
+	return null unless hasClasses(next,flags) and claimFree(holder,next,isName)
+	claimRemoveRange(holder,at,next)
+	return next
 
 # Starts the adoption of the children of a claimed element.
 def claimChildren el
@@ -680,7 +708,7 @@ def claimElement name, parent, flags, text, place, svg
 	let make = svg ? claimDOM.svg : claimDOM.element
 	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
-	let el = claimElementAt(holder,name)
+	let el = claimElementAt(holder,name,null,flags)
 	if el
 		claimChildren(el)
 		claimClasses(el,flags,svg,holder.#claimKeep)
@@ -706,11 +734,11 @@ def claimComponentAt holder, name, parent, flags, text
 	if typ
 		# without customized built-in elements (Safari) the component is made new
 		return null unless dom.builtins
-		el = claimElementAt(holder,typ,cmpname)
+		el = claimElementAt(holder,typ,cmpname,flags)
 		# a new element of such a component has no `is` attribute
 		el.removeAttribute('is') if el
 	else
-		el = claimElementAt(holder,cmpname)
+		el = claimElementAt(holder,cmpname,null,flags)
 	return null unless el
 
 	if claim.dev
@@ -788,10 +816,12 @@ def claimReference owner, name, place
 	return el
 
 # A cursor at the server element `el`, outside the cursor of its parent: a
-# creation call under it takes `el`. `keep`: see `claimClasses`.
+# creation call under it takes `el`, and no node after it. `keep`: see
+# `claimClasses`.
 class ElementAt
 	def constructor el, keep = no
 		##claimAt = el
+		##claimLast = el
 		#claimParent = el.parentNode
 		#claimKeep = keep
 
