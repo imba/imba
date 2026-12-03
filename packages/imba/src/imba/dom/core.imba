@@ -1459,6 +1459,10 @@ export class Node
 				return res
 
 		else
+			# An object that is not a node gives its text
+			if !item.#insertInto
+				return #placeChild(String(item),f,prev)
+
 			return prev ? prev.#replaceWith(item,this) : item.#insertInto(this,null)
 		return
 

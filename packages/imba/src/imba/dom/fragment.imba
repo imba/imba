@@ -202,6 +202,10 @@ class VirtualFragment < Fragment
 		self
 
 	def #placeChild item, f, prev
+		# An object that is not a node gives its text, as in an element
+		if item and typeof item == 'object' and !item.#insertInto
+			item = String(item)
+
 		if claim.depth and prev === undefined and #claimHolder
 			let node = claim.place(self,item)
 			childNodes.push(node)

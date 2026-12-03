@@ -268,6 +268,8 @@ extend class Node
 
 	def #placeChild item, f, prev
 		if claim.depth and prev === undefined and ##claimAt !== undefined
+			# An object that is not a node gives its text, as in a client render
+			item = String(item) if item and typeof item == 'object' and !item.#insertInto
 			return claim.place(self,item)
 
 		let type = typeof item
