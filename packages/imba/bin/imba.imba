@@ -75,7 +75,7 @@ for item,i in argv
 			if val.indexOf(' ') >= 0
 				val = val.split(/\,\s*|\s+/g)
 
-			val = valueMap[val] or val
+			val = valueMap[val] if Object.hasOwn(valueMap,val)
 
 			cfg[k] = val
 			argv[i] = null
