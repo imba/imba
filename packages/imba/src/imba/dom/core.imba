@@ -2042,8 +2042,11 @@ export class Element < Node
 
 		let adoptable = out.adoptable
 		let adoptId = 0
+		# the classes that the call site gave the root component of the HTML
+		let site = ''
 		if adoptable
 			out.ids = 0 if out.depth == 0
+			site = String(self.flags$ext or '').trim! if out.depth == 0 and self.dehydrate
 			# the number of a component with slot content or with references
 			# that its render reads before their place
 			if #refsBeforePlace
@@ -2067,6 +2070,8 @@ export class Element < Node
 		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + adoptId + '"' if adoptId
+			# `imba.adopt` gives these classes to the root again
+			out.html += ' data-ssr-c="' + escapeAttributeValue(site) + '"' if site
 			# a reference element that the render of its owner reads before its place
 			let ownerId = #refOwner ? out.adoptIds..get(#refOwner) : 0
 			out.html += ' data-ssr-ref="' + ownerId + '"' if ownerId

@@ -1555,9 +1555,12 @@ export def adopt el, o = {}
 		openCursor(el)
 		el.#__init__!
 		el.##inited!
-	# The root gets the class of a new root, which has no classes from a call
-	# site. Its render then adds its classes, as in a client render.
-	el.flag$('')
+	# The root gets the class of a new root: the style classes of its tag and
+	# the classes that its call site gave it on the server (`data-ssr-c`). Its
+	# render then adds its classes, as in a client render.
+	let site = el.getAttribute('data-ssr-c')
+	el.removeAttribute('data-ssr-c') if site !== null
+	el.flag$(site or '')
 	el.removeAttribute('class') unless el.className.trim!
 	Object.assign(el,o.props) if o.props
 	el.__F |= $EL_SCHEDULE$ unless o.schedule === no
