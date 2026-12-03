@@ -410,14 +410,26 @@ extend class Element
 			# unless deopted - we want to first cache the extflags
 			$flags = new Flags(self)
 			if flag$ == Element.prototype.flag$
-				flags$ext = self.className
+				flags$ext = #class
 			flagDeopt$()
 		return $flags
+
+	# The class that the flag methods write. While an adoption holds the class
+	# of a server element (`claimHoldClass` in `claim.imba`), this class is in
+	# `##claimClass`, and the element keeps its server class.
+	get #class
+		##claimClass ?? self.className
+
+	set #class value
+		if ##claimClass === undefined
+			self.className = value
+		else
+			##claimClass = value
 
 	def flag$ str
 		# Potentially slow
 		let ns = flags$ns
-		self.className = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
+		#class = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
 
 	def flagDeopt$
@@ -435,7 +447,7 @@ extend class Element
 		return flagSelf$(str)
 
 	def flagSync$
-		self.className = ((flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
+		#class = ((flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
 
 	def set$ key,value
 		# FIXME relatively slow
@@ -584,9 +596,19 @@ extend class SVGElement
 		unless $flags
 			$flags = new Flags(self)
 			if flag$ == SVGElement.prototype.flag$
-				flags$ext = className.baseVal
+				flags$ext = #class
 			flagDeopt$()
 		return $flags
+
+	# See `#class` of Element.
+	get #class
+		##claimClass ?? self.className.baseVal
+
+	set #class value
+		if ##claimClass === undefined
+			self.setAttribute('class',value)
+		else
+			##claimClass = value
 
 	def set$ key,value
 		let cache = descriptorCache[nodeName] ||= {}
@@ -600,7 +622,7 @@ extend class SVGElement
 
 	def flag$ str
 		let ns = flags$ns
-		self.setAttribute('class',ns ? (ns + (flags$ext = str)) : (flags$ext = str))
+		#class = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
 
 	def flagSelf$ str
@@ -611,7 +633,7 @@ extend class SVGElement
 		return flagSelf$(str)
 
 	def flagSync$
-		self.setAttribute('class',(flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
+		#class = (flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or '')
 
 extend class SVGSVGElement
 

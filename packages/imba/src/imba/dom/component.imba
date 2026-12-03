@@ -144,8 +144,7 @@ export class Component < HTMLElement
 		#__hooks__.inited(self) if #__hooks__
 
 	def flag$ str
-
-		self.className = flags$ext = str
+		#class = flags$ext = str
 		return
 
 	###

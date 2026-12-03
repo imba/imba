@@ -268,8 +268,10 @@ export class Easer < Emitter
 			if #adopted =? yes
 				#nodes = getAnimatedNodes!
 				dom..transition-in-init(self)
-				phase = 'enter'
-				phase = null
+				# the enter classes go off at once, so the page gets no class change
+				claim.holdClasses(#nodes) do
+					phase = 'enter'
+					phase = null
 			return dom
 
 		if #group and !#group.flushing?

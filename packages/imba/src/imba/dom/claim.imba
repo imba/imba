@@ -1,5 +1,6 @@
 # imba$stdlib=1
 import {hashString,sourceHash} from './hash'
+import {classNames} from './flags'
 import {claim,claimDOM} from './claim-state'
 import {renderContext} from './context'
 import {commit} from '../scheduler'
@@ -124,15 +125,93 @@ def claimSettle holder, node
 	return
 
 # Whether the class strings `a` and `b` have the same class names, in any
-# order and number. `_ssr_` does not count.
-def sameClasses a, b
-	let x = String(a or '').split(/\s+/).filter(do $1 and $1 != '_ssr_')
-	let y = String(b or '').split(/\s+/).filter(do $1 and $1 != '_ssr_')
+# order and number. `_ssr_` counts only with `ssr`.
+def sameClasses a, b, ssr = no
+	let x = classNames(a)
+	let y = classNames(b)
 	for name in x
-		return no if y.indexOf(name) == -1
+		return no if y.indexOf(name) == -1 and (ssr or name != '_ssr_')
 	for name in y
-		return no if x.indexOf(name) == -1
+		return no if x.indexOf(name) == -1 and (ssr or name != '_ssr_')
 	return yes
+
+# Holds the class of the server element `el` while the adoption takes it. The
+# class functions of Imba then write `cls` and the later classes of `el` into
+# `##claimClass`, and `el` keeps its server class. `claimEndClasses` ends the
+# hold at the end of the render of the component that writes the class of
+# `el`, or at the end of the task.
+def claimHoldClass el, cls
+	if el.##claimClass === undefined
+		el.##ssrClass = el.getAttribute('class')
+		claim.classes.push(el)
+	el.##claimClass = cls
+	return
+
+# Ends the class holds from index `mark` of `claim.classes`, and the hold of
+# `el`. With `write`, each element gets its held class. Else it keeps its
+# server class, as the server nodes of a render that failed stay. An element
+# whose first render waits for a later task (`##claimWait`) keeps its hold
+# until that render.
+def claimEndClasses mark, el, write
+	let list = claim.classes
+	let i = mark
+	let n = mark
+	while i < list.length
+		let held = list[i++]
+		# the hold ended at the end of an inner render
+		continue if held.##claimClass === undefined
+		if held.##claimWait
+			list[n++] = held
+		elif write
+			claimWriteClass(held)
+		else
+			held.##claimClass = held.##ssrClass = undefined
+	list.length = n
+	if el and el.##claimClass !== undefined
+		write ? claimWriteClass(el) : (el.##claimClass = el.##ssrClass = undefined)
+	return
+
+# Calls `fn` while the adoption holds the class of each element of `nodes`.
+# The class functions of Imba in `fn` write into the held classes, and then
+# each element gets its held class, when its class names changed.
+def claimHoldClasses nodes, fn
+	let mark = claim.classes.length
+	for el in nodes
+		claimHoldClass(el,el.getAttribute('class') or '') if el.##claimClass === undefined
+	try
+		fn!
+	finally
+		claimEndClasses(mark,null,yes)
+	return
+
+# Ends the class hold of `el`. Writes the held class only when its class names
+# are not the class names of `el`: the browser styles an element again at each
+# change of its class. A class change that other code made on `el` during the
+# hold stays.
+def claimWriteClass el
+	let cls = el.##claimClass
+	let ssr = el.##ssrClass
+	el.##claimClass = el.##ssrClass = undefined
+	let cur = el.getAttribute('class')
+	cls = withClassChanges(cls,ssr,cur) if cur !== ssr
+	return if cur === cls or sameClasses(cur,cls,yes)
+	if !cls.trim!
+		el.removeAttribute('class')
+	elif el isa global.SVGElement
+		el.setAttribute('class',cls)
+	else
+		el.className = cls
+	return
+
+# The class `cls` with the changes from the class `from` to the class `to`:
+# the class names that `to` adds, and without the names that `to` removes.
+def withClassChanges cls, from, to
+	let before = classNames(from)
+	let after = classNames(to)
+	let names = classNames(cls).filter(do before.indexOf($1) == -1 or after.indexOf($1) != -1)
+	for name in after
+		names.push(name) if before.indexOf(name) == -1 and names.indexOf(name) == -1
+	return names.join(' ')
 
 # The node with the cursor for a node made under `node` (an element, a
 # fragment or a list), or null when `node` is not under adoption. During the
@@ -701,28 +780,11 @@ def claimMount
 			c.connectedCallback!
 	return
 
-# Shows the server class of `comp` again while its first render waits for a
-# later task, so that the page does not change before that render.
-def claimHold comp
-	let cls = comp.##ssrClass
-	return if cls === undefined
-	cls = (cls or '').split(' ').filter(do $1 and $1 != '_ssr_').join(' ')
-	return if sameClasses(cls,comp.getAttribute('class'))
-	comp.##held = yes
-	cls ? comp.setAttribute('class',cls) : comp.removeAttribute('class')
-	return
-
-# Writes the class that the client render gave `comp` before `claimHold`.
-def claimUnhold comp
-	comp.##held = no
-	comp.flag$(comp.flags$ext or '')
-	comp.removeAttribute('class') unless (comp.getAttribute('class') or '').trim!
-	return
-
-# Ends the adoption render that started last: sweeps, checks, mounts, and
-# plans the components that wait.
+# Ends the adoption render that started last: sweeps, writes the classes,
+# checks, mounts, and plans the components that wait.
 def claimFinish
 	sweep!
+	claimEndClasses(0,null,yes)
 	devCheck! if claim.dev
 	for el in claim.islands
 		delete el.setup
@@ -755,6 +817,9 @@ def claimDeferred
 			if c isa UnitWait
 				claimUnitTask(c)
 			else
+				# the class of `c` shows at the end of its render, or at the end of
+				# this task when its commit does not render
+				c.##claimWait = no
 				if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
 					continue
 				unless c.isConnected
@@ -767,10 +832,12 @@ def claimDeferred
 					# the server nodes of `c` stay; the next parts go on
 					global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
 			if claim.deferred.length and claimOverBudget!
+				claimEndClasses(0,null,yes)
 				claimMount! if claim.mounts.length
 				global.setTimeout(claimDeferred,0)
 				return
 		# a component whose commit did not render mounts now
+		claimEndClasses(0,null,yes)
 		claimMount! if claim.mounts.length
 		# nothing waits: the slots of components that did not render end here
 		for h in claim.holders
@@ -816,14 +883,15 @@ def claimCommit comp
 	claim.slice = global.performance.now! if outer and !claim.running
 	claimPatch! if outer
 	let mark = claim.holders.length
+	let classMark = claim.classes.length
 	let done = no
-	claimUnhold(comp) if comp.##held
-	comp.##ssrClass = undefined
 	claim.depth++
 	claim.holders.push(comp)
 	comp.__F |= $EL_RENDERING$
 	try
 		comp.render && comp.render!
+		# the `rendered` hook sees the classes of the render, as in a client render
+		claimEndClasses(classMark,comp,yes)
 		comp.rendered!
 		comp.__F = (comp.__F | $EL_RENDERED$) & ~$EL_RENDERING$ & ~$EL_UNRENDERED$
 		done = yes
@@ -832,6 +900,7 @@ def claimCommit comp
 		unless done
 			comp.__F &= ~$EL_RENDERING$
 			claimAbandon(mark)
+			claimEndClasses(classMark,comp,no)
 		if outer
 			try
 				claimFinish!
@@ -1003,24 +1072,17 @@ def claimText el, text
 
 # Gives an adopted element the class of a new element: its static classes
 # `flags`. The render and other code then add their classes as they do in a
-# client render. A static class that the server HTML does not have is a repair.
-# With `keep` (the view root of a unit that waited), the classes in the
-# `flags` of `el`, which its call site wrote before the run, stay.
-def claimClasses el, flags, svg, keep
-	let cur = el.getAttribute('class')
-	return if !keep and sameClasses(cur,flags)
-	let have = cur ? cur.split(' ') : []
-	for name in (flags or '').split(' ')
-		if name and have.indexOf(name) == -1
-			claimNote('class',el,flags.trim!,el)
-			break
+# client render, into the class that the adoption holds (`claimHoldClass`).
+# A static class that the server HTML does not have is a repair. With `keep`
+# (the view root of a unit that waited), the classes in the `flags` of `el`,
+# which its call site wrote before the run, stay.
+def claimClasses el, flags, keep
+	claimNote('class',el,flags.trim!,el) if flags and !hasClasses(el,flags)
 	if keep and el.$flags
 		el.flags$ext = flags or ''
 		el.flagSync$!
-	elif flags
-		svg ? el.setAttribute('class',flags) : (el.className = flags)
 	else
-		el.removeAttribute('class')
+		claimHoldClass(el,flags or '')
 	return
 
 # The element `name` for a creation call under `parent` or `place`: the server
@@ -1033,7 +1095,7 @@ def claimElement name, parent, flags, text, place, svg
 	let el = claimElementAt(holder,name,null,flags,ahead)
 	if el
 		claimChildren(el)
-		claimClasses(el,flags,svg,holder.#claimKeep)
+		claimClasses(el,flags,holder.#claimKeep)
 		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
 		claimPend(holder,el) if ahead or !parent
 	else
@@ -1094,15 +1156,9 @@ def claimComponentAt holder, name, parent, flags, text, ahead
 	if text !== null
 		el.#getSlot('__').text$(text)
 
-	let ssr = el.getAttribute('class')
-	if flags or el.flags$ns
-		# writes the whole class, without `_ssr_`
-		el.flag$(flags or '')
-	elif ssr !== null
-		# a new component without static classes has no class
-		el.removeAttribute('class')
-	# `claimHold` shows this class again if the first render waits for a later task
-	el.##ssrClass = ssr if ssr !== el.getAttribute('class')
+	# the class of a new component: its static classes, without `_ssr_`
+	claimHoldClass(el,'')
+	el.flag$(flags or '') if flags or el.flags$ns
 	return el
 
 # The component `name` for a creation call under `parent` or `place`: the
@@ -1424,10 +1480,10 @@ def claimAheadText ctx, text, swap
 
 # Whether the first render of the adopted component `comp` waits for a later
 # task, because the current task has used its time budget. Its server nodes
-# stay as they are until that task.
+# and its server class stay as they are until that task.
 def claimDefer comp
 	return no unless claimOverBudget!
-	claimHold(comp)
+	comp.##claimWait = yes
 	claim.deferred.push(comp)
 	return yes
 
@@ -1459,36 +1515,11 @@ def claimUnit fn
 	wait = ctx.#unitWait = new UnitWait(fn,ctx,node)
 	claim.deferred.push(wait)
 	claim.waiting++
-	claimHideClass(node)
+	# `node` keeps its server class until the unit ran. The classes that its
+	# call site and other code write go into the held class, as for a new element.
+	claimHoldClass(node,'')
+	node.##claimWait = yes
 	return node
-
-# Removes the class of the server element `node` of a waiting unit. The
-# classes that its call site and other code then write go into the `flags` of
-# `node`, as for a new element. `#afterVisit`, the last call of the call site
-# on `node`, shows the server class again until the unit runs.
-def claimHideClass node
-	node.##claimClass = node.getAttribute('class')
-	node.removeAttribute('class')
-	node.#afterVisit = showClass
-	return
-
-# The `#afterVisit` of the server element of a waiting unit, for one visit of
-# its call site: the usual `#afterVisit` runs, then the server class shows again.
-const showClass = do(flags)
-	delete this.#afterVisit
-	this.#afterVisit(flags)
-	claimShowClass(this)
-
-# Shows the server class of a waiting unit again. `flags$ext` gets the server
-# class, so a change of the `flags` of `node` before the run keeps the server
-# classes.
-def claimShowClass node
-	let cls = node.##claimClass
-	return if cls === undefined
-	node.##claimClass = undefined
-	node.flags$ext = cls or '' if node.$flags
-	cls === null ? node.removeAttribute('class') : node.setAttribute('class',cls)
-	return
 
 # Calls `fn` for the waiting unit `wait` in claim mode: the view root takes
 # the server element of the unit. Returns the view root. When the view root is
@@ -1503,10 +1534,9 @@ def claimRunUnit wait, fn
 	claim.slice = global.performance.now! if outer and !claim.running
 	claimPatch! if outer
 	let mark = claim.holders.length
+	let classMark = claim.classes.length
 	let done = no
 	let res
-	# a later `showClass` must not write the server class over the classes of the run
-	node.##claimClass = undefined
 	claim.unitAt = new ElementAt(node,yes)
 	claim.unitPlace = wait.ctx._
 	claim.depth++
@@ -1520,7 +1550,9 @@ def claimRunUnit wait, fn
 		# a view that made no tag did not take the context: in a task run, no
 		# call site clears it
 		renderContext.context = null if renderContext.context == wait.ctx
-		claimAbandon(mark) unless done
+		unless done
+			claimAbandon(mark)
+			claimEndClasses(classMark,node,no)
 		if outer
 			try
 				claimFinish!
@@ -1529,10 +1561,12 @@ def claimRunUnit wait, fn
 	claimNote('unit',node,describeNode(res),node) if res != node
 	return res
 
-# Marks the waiting unit `wait` as done: its call site renders as usual.
+# Marks the waiting unit `wait` as done: its call site renders as usual, and
+# its server element gets its class at the end of the task.
 def claimUnitDone wait
 	wait.done = yes
 	wait.ctx.#unitWait = null
+	wait.node.##claimWait = no
 	claim.waiting--
 	return
 
@@ -1581,11 +1615,12 @@ export def adopt el, o = {}
 		el.##inited!
 	# The root gets the class of a new root: the style classes of its tag and
 	# the classes that its call site gave it on the server (`data-ssr-c`). Its
-	# render then adds its classes, as in a client render.
+	# render then adds its classes, as in a client render, into the class that
+	# the adoption holds.
 	let site = el.getAttribute('data-ssr-c')
 	el.removeAttribute('data-ssr-c') if site !== null
+	claimHoldClass(el,'')
 	el.flag$(site or '')
-	el.removeAttribute('class') unless el.className.trim!
 	Object.assign(el,o.props) if o.props
 	el.__F |= $EL_SCHEDULE$ unless o.schedule === no
 	claim.mounts.push(el)
@@ -1623,6 +1658,8 @@ claim.report = []
 claim.snapshots = []
 # the `done` functions of the adoptions that did not end
 claim.done = []
+# server elements whose class the adoption holds (see `claimHoldClass`)
+claim.classes = []
 # components that an earlier `adopt` set up, claimed again by the render of
 # their parent
 claim.islands = []
@@ -1669,6 +1706,7 @@ claim.aheadText = claimAheadText
 claim.empty = claimEmpty
 claim.commit = claimCommit
 claim.defer = claimDefer
+claim.holdClasses = claimHoldClasses
 claim.unit = claimUnit
 
 let instance = global.imba ||= {}

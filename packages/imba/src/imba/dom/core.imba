@@ -2173,7 +2173,15 @@ export class Element < Node
 		let ns = flags$ns
 		self.className = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
-	
+
+	# The class that `flag$` of a component writes. In the browser, an
+	# adoption can hold it (see `#class` in `core.web.imba`).
+	get #class
+		self.className
+
+	set #class value
+		self.className = value
+
 	def flagIf$
 		self
 
