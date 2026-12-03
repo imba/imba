@@ -667,6 +667,8 @@ def claimComponentAt holder, name, parent, flags, text
 		# without customized built-in elements (Safari) the component is made new
 		return null unless dom.builtins
 		el = claimElementAt(holder,typ,cmpname)
+		# a new element of such a component has no `is` attribute
+		el.removeAttribute('is') if el
 	else
 		el = claimElementAt(holder,cmpname)
 	return null unless el
