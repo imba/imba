@@ -146,7 +146,7 @@ If your app loads the full stylesheet in another way, start the adoption only af
 
 ## Events before the adoption
 
-The server HTML has no event handlers. A click before `adopt` takes its component does nothing. Text that a person types into a form field before the adoption stays in the field. The `bind` of the field gets the text when the adoption renders the component of the field.
+The server HTML has no event handlers. A click before `adopt` takes its component does nothing. Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses also stays. After the components mount, the adoption sends an `input` event to each changed field, and also a `change` event to a checkbox, a radio button or a select. So the `bind` and the handlers of the field get the change.
 
 - Keep the browser entry small, so that the adoption starts soon.
 - With a `budget`, a part that waits for a later task has no event handlers until it renders.

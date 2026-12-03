@@ -251,6 +251,7 @@ def claimElementAt holder, name, isName, flags, ahead
 		return null unless at
 	holder.##claimAt = claimAfter(holder,at)
 	claim.claimed++
+	keepIfChanged(at)
 	return at
 
 # Whether a creation call under `holder` can take the server element `el`
@@ -351,6 +352,7 @@ def claimAheadElement holder, name, isName, flags
 		return null unless n
 	claimReserve(holder,n)
 	claim.claimed++
+	keepIfChanged(n)
 	return n
 
 # Whether the server element `n`, which a miss reserved, fits an ahead call
@@ -988,19 +990,47 @@ const KEEP = [
 	['HTMLSourceElement','srcset'], ['HTMLEmbedElement','src'], ['HTMLObjectElement','data']
 	['HTMLLinkElement','href']
 ]
-# Form control values: the claim keeps what the visitor typed or chose
-const INPUTS = [['HTMLInputElement','value'], ['HTMLInputElement','checked'], ['HTMLTextAreaElement','value'], ['HTMLSelectElement','value']]
+# Form control values: the claim keeps what the visitor typed or chose. A
+# `bind` on a select writes `selectedIndex`, or `selected` of each option.
+const INPUTS = [
+	['HTMLInputElement','value'], ['HTMLInputElement','checked'], ['HTMLTextAreaElement','value']
+	['HTMLSelectElement','value'], ['HTMLSelectElement','selectedIndex'], ['HTMLOptionElement','selected']
+]
+# The tag names of the form controls whose state the visitor can change
+const CONTROLS = new Set(['input','textarea','select'])
 let patches = null
+
+# The index of the option that the select `el` selects before the visitor
+# changes it, when `el` shows one option: the last option with `selected`,
+# else the first option that is not disabled.
+def initialIndex el
+	let first = -1
+	let last = -1
+	for o,i in el.options
+		last = i if o.defaultSelected
+		first = i if first == -1 and !o.matches(':disabled')
+	last == -1 ? first : last
+
+# The value of the input `el` before the visitor changes it. The browser
+# cleans the value of the HTML: for example, a range input with no `value`
+# attribute has the middle of its range.
+def initialValue el
+	let probe = global.document.createElement('input')
+	for name in ['type','min','max','step','multiple','value']
+		probe.setAttribute(name,el.getAttribute(name)) if el.hasAttribute(name)
+	probe.value
 
 # Whether the visitor changed the form control `el` after the page loaded.
 def isDirty el
 	let t = el.type
 	return el.checked !== el.defaultChecked if t == 'checkbox' or t == 'radio'
 	if el.localName == 'select'
+		return el.selectedIndex !== initialIndex(el) unless el.multiple or el.size > 1
 		for o in el.options
 			return yes if o.selected !== o.defaultSelected
 		return no
-	el.value !== el.defaultValue
+	return no if el.value === el.defaultValue
+	el.localName != 'input' or el.value !== initialValue(el)
 
 def keepAttribute name, set
 	return do(value)
@@ -1015,13 +1045,19 @@ def keepChange el
 	claim.inputs.push(el) if claim.inputs.indexOf(el) == -1
 	return
 
+# Marks the form control `el` that the claim takes, when the visitor changed
+# it (see `keepChange`). The claim checks `el` before the render writes it, so
+# a write of the render is not a change of the visitor.
+def keepIfChanged el
+	keepChange(el) if CONTROLS.has(el.localName) and isDirty(el)
+	return
+
+# A write to a form control that `keepChange` marked, or to an option of a
+# marked select, has no effect.
 def keepInput set
 	return do(value)
-		return if this.##claimKept
-		if this.##claimAt !== undefined and isDirty(this)
-			keepChange(this)
-			return
-		set.call(this,value)
+		let el = this isa global.HTMLOptionElement ? this.closest('select') : this
+		set.call(this,value) unless el..##claimKept
 
 # The node after the comment `<!--/{hash}-->` in `el`, or null. The server
 # writes this comment after the content of `innerHTML` when nodes follow it.
@@ -1132,6 +1168,9 @@ def claimReplayInputs
 		if el isa global.HTMLDetailsElement
 			el.dispatchEvent(toggleEvent(el.open))
 			continue
+		# as in the browser, only the radio button that the visitor checked gets
+		# the events, and the other radio buttons of its group get none
+		continue if el.type == 'radio' and !el.checked
 		el.dispatchEvent(new global.Event('input',bubbles: yes))
 		if el.type == 'checkbox' or el.type == 'radio' or el.localName == 'select'
 			el.dispatchEvent(new global.Event('change',bubbles: yes))
