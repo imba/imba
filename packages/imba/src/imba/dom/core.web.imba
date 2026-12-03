@@ -374,6 +374,22 @@ extend class Element
 		self.textContent = item
 		this
 
+	###
+	Sets the content to the HTML that `render(source)` returns. `id` names
+	the render function and its options. The server and the browser must give
+	the same HTML for the same `source` and `id`.
+
+	The server writes the hash of `source` and `id` in the page HTML. When
+	`imba.adopt` adopts the element and the hash is the same, the server nodes
+	stay and `render` does not run. Returns no in that case, else yes. Change
+	the nodes in the content after this call, so that the change applies to
+	the server nodes too.
+	###
+	def renderHTML source, render, id = ''
+		return no if claim.depth and ##claimAt !== undefined and claim.source(self,source,id)
+		innerHTML = render(source)
+		return yes
+
 	def #beforeReconcile
 		this
 
@@ -519,6 +535,19 @@ export def getReference owner, name, up, place
 	let el = claim.depth ? claim.reference(owner,name,place or up) : owner[name]
 	el.##up = up
 	return el
+
+# Returns the place for the creation call in the getter of the reference
+# `name` of `owner`, or null. During an adoption, this place gives the server
+# element of the reference, also when the render reads the reference before
+# its place.
+export def getReferencePlace owner, name
+	claim.depth ? claim.referencePlace(owner,name) : null
+
+# Calls `fn`, which renders a view and returns its root, and returns that
+# root. During an adoption past its time budget, the unit can return the
+# server element of the root instead and call `fn` in a later task.
+export def unit fn
+	(claim.depth or claim.waiting) ? claim.unit(fn) : fn!
 
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
@@ -722,6 +751,7 @@ Object.assign(claimDOM,{
 	svg: makeSVGElement
 	component: makeComponent
 	constructors: CustomTagConstructors
+	types: CUSTOM_TYPES
 	names: CustomTagToElementNames
 	builtins: supportsCustomizedBuiltInElements
 })

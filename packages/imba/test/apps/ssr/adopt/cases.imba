@@ -347,6 +347,85 @@ add 'refs', 'a-refs', (do {label: 'Ada', on: yes}), do
 	S.label = 'Eve'
 	S.on = no
 
+# Reference elements that the render reads before their place, as a render
+# that reads `$nav..open?` in an `unless` block before `<a-early-nav$nav>`.
+# The getter makes the element at that read, so the claim must take the
+# server element then. The outer a-tree reads its `$toggle` before a nested
+# a-tree that has a `$toggle` too, so a search by the class name alone finds
+# the element of the nested tree. The fault `taken-early` removes the
+# a-early-nav before `$nav`: its creation call then finds the server element
+# of `$nav` at the cursor.
+tag a-early-nav
+	open? = no
+	def mount
+		S.mounts.push("nav {data}")
+	def render
+		<self .open=open?>
+			<b> "nav"
+			<slot>
+
+tag a-tree
+	depth = 0
+	def mount
+		S.mounts.push("tree {depth}")
+	def render
+		<self>
+			<span.state> ($toggle..open? ? 'open' : 'shut')
+			if depth < 1
+				<a-tree depth=(depth + 1)>
+			<a-early-nav$toggle data="toggle {depth}">
+
+tag a-refs-early
+	def mount
+		S.mounts.push('refs-early')
+	def render
+		<self>
+			<header.top>
+				unless S.sheets
+					<i.icon> ($nav..open? ? 'close' : 'menu')
+				<b.kind> ($box ? 'box' : 'none')
+			<a-early-nav.first data='first'>
+			<a-early-nav$nav data='main'>
+				<p> "menu {S.label}"
+			<div$box.box> "box {S.label}"
+			<a-tree>
+
+add 'refs-early', 'a-refs-early', (do {label: 'Ada', sheets: no}), do
+	S.label = 'Eve'
+	S.sheets = yes
+
+# The slot content of a button reads `$nav` before `<a-early-nav$nav>`
+# renders. The button has a named slot, and a slot with fallback content in a
+# reference element.
+tag a-slot-btn
+	def render
+		<self>
+			<slot name='badge'>
+			<$body.main>
+				<slot>
+					if S.icon
+						<i.icon> "i"
+					if S.lbl
+						<span.lbl> S.lbl
+
+tag a-slot-early
+	def render
+		<self>
+			unless S.sheets
+				<a-slot-btn$ham.ham>
+					<a-sd-leaf label=($nav..open? ? 'close' : 'menu')>
+			<div.glow> "glow"
+			<div.noise> "noise"
+			<a-early-nav$nav data='main'>
+				<p> "menu {S.label}"
+			<div.container>
+				<p> "page {S.label}"
+				<a-slot-btn> <b> "go {S.label}"
+
+add 'slot-early', 'a-slot-early', (do {label: 'Ada', sheets: no, icon: no, lbl: 'L'}), do
+	S.label = 'Eve'
+	S.sheets = yes
+
 # A component that renders itself: its `render?` is no, so `commit` does not
 # render it. It must still mount.
 tag a-selfdraw
@@ -450,6 +529,109 @@ add 'regions', 'a-regions', (do {md: MD, empty: '', icon: '<svg viewBox="0 0 10 
 	S.md = MD + '<p>new</p>'
 	S.mark = MARK2
 
+# A component that extends a native element. The server writes its `is`
+# attribute. In a browser with customized built-in elements, a new element of
+# the component has no `is` attribute.
+tag a-native-btn < button
+	prop label
+	def render
+		<self .on=S.on> label
+
+tag a-native
+	def render
+		<self>
+			<a-native-btn.go label=S.label>
+			<p.after> "after {S.label}"
+
+add 'native', 'a-native', (do {label: 'Go', on: yes}), do
+	S.label = 'Stop'
+	S.on = no
+
+# Dynamic tags whose value is a string, as a view that returns a text: the
+# browser takes the server text node.
+def word kind
+	return S.name if kind == 'name'
+	return S.empty if kind == 'empty'
+	return S.num if kind == 'num'
+	null
+
+tag a-dyntext
+	def render
+		<self>
+			<p.one>
+				<word('name')>
+				<b> "after"
+			<p.two>
+				"start "
+				<word('name')>
+				" end"
+			<p.three>
+				<word('empty')>
+				<i> "x"
+			<p.four> <word('num')>
+
+add 'dyntext', 'a-dyntext', (do {name: 'Ada', num: 42, empty: ''}), do
+	S.name = 'Eve'
+	S.num = 43
+	S.empty = 'now'
+
+# Fallback content: what a `<slot>` renders when the component gets no
+# children. One element, a list in an element, static elements, two `if`
+# blocks in an element of the render, and the same in a dynamic tag.
+tag a-fb-one
+	def render
+		<self> <slot> <div.one> "one {S.name}"
+
+tag a-fb-list
+	def render
+		<self>
+			<slot>
+				<div.l> for x in S.items
+					<span> x
+
+tag a-fb-two
+	def render
+		<self>
+			<slot>
+				<i> "a"
+				<b> "b {S.name}"
+
+tag a-fb-ifs
+	def render
+		<self>
+			<div.body>
+				<slot>
+					if S.icon
+						<i.icon> "i"
+					if S.name
+						<span.lbl> S.name
+
+tag a-fb-dyn
+	def render
+		<self>
+			<{S.link ? 'a' : 'div'}.body>
+				<slot>
+					if S.icon
+						<i.icon> "i"
+					if S.name
+						<span.lbl> S.name
+
+tag a-fallback
+	def render
+		<self>
+			<a-fb-one>
+			<a-fb-list>
+			<a-fb-two>
+			<a-fb-ifs>
+			<a-fb-dyn>
+			<a-fb-one> <p.given> "given {S.name}"
+			<a-fb-dyn> <p.given> "given"
+
+add 'fallback', 'a-fallback', (do {name: 'Ada', items: ['x','y'], icon: no, link: no}), do
+	S.name = 'Eve'
+	S.items = ['x','y','z']
+	S.icon = yes
+
 # A dynamic tag name that names a plain element
 tag a-dynname
 	def render
@@ -494,6 +676,316 @@ tag a-made
 			<(turn!)>
 
 add 'made', 'a-made', (do {on: yes, name: 'Ada'}), (do S.name = 'Eve')
+
+# Dynamic tags in the content of a slot: an element, a component and a text
+# that a method returns, in a named slot, with a key, in an `if` block and in
+# a list.
+tag a-sd-leaf
+	prop label
+	def render
+		<self> <i> label
+
+tag a-slotdyn
+	def icon
+		<span.icon> "icon {S.name}"
+	def leaf
+		<a-sd-leaf label=S.name>
+	def text
+		S.name
+	def row x
+		<b.row> x
+	def render
+		<self>
+			<a-card>
+				<(icon!) slot="head">
+				<(icon!)>
+				<(leaf!)>
+				<(text!)>
+				<(icon!) key=S.k>
+				if S.on
+					<(icon!)>
+				for x in S.items
+					<(row(x))>
+			<a-card> <(icon!)>
+			<p.after> "after {S.name}"
+
+add 'slotdyn', 'a-slotdyn', (do {name: 'Ada', on: yes, items: ['x','y'], k: 1}), do
+	S.name = 'Eve'
+	S.on = no
+	S.items = ['x','y','z']
+	S.k = 2
+
+# The fallback content of a slot holds a list of stats that methods of other
+# objects return. A stat is a component with a slot. Its content is a
+# component, two tags that methods return, or a list of stats.
+tag a-stat
+	def render
+		<self> <slot>
+
+class AStatProp
+	def constructor name
+		key = name
+	def icon
+		<i.icon> key
+	def label
+		<span.lbl> "{key} {S.label}"
+	def stat
+		<a-stat data-name=key>
+			<(icon!)>
+			<(label!)>
+
+class ATeachersProp
+	def stat
+		<a-stat.teachers> <a-sd-leaf label=S.label>
+
+class ALabelsProp
+	def stat
+		return null unless S.labels.length
+		<a-stat.labels>
+			for lbl of S.labels
+				<a-stat.ostat>
+					<i.icon> lbl
+					<span> lbl
+
+tag a-stats
+	def render
+		<self.ostats>
+			<slot>
+				<div.list> for p in S.props
+					<(p.stat!)>
+
+tag a-stats-page
+	def render
+		<self>
+			<h1> "page"
+			<a-stats>
+
+def statProps
+	[new ATeachersProp, new AStatProp('duration'), new AStatProp('level'), new ALabelsProp, new AStatProp('certs')]
+
+add 'stats', 'a-stats-page', (do {label: 'Ada', labels: ['Hot'], props: statProps!}), do
+	S.label = 'Eve'
+	S.labels = ['Hot','New']
+
+# Roots with a static class and a flag that the update turns off. The server
+# writes both in the class of the root. `a-root-ns` has a style, so its class
+# also has the style class of the tag.
+tag a-root-cls
+	def render
+		<self.rootcls .on=S.on>
+			<p .on=S.on> "flag {S.label}"
+
+tag a-root-ns
+	css c:blue
+	def render
+		<self.rootcls .on=S.on>
+			<p .on=S.on> "flag {S.label}"
+
+add 'root-class', 'a-root-cls', (do {label: 'Ada', on: yes}), do
+	S.label = 'Eve'
+	S.on = no
+
+add 'root-class-ns', 'a-root-ns', (do {label: 'Ada', on: yes}), do
+	S.label = 'Eve'
+	S.on = no
+
+# A method makes a tag that no render places, then returns a tag with the same
+# name.
+tag a-drop-icon
+	prop name
+	def render
+		<self> <i> name
+
+tag a-drop
+	def gated
+		<a-drop-icon name="gated {S.label}">
+	def lock
+		if S.gated
+			<a-drop-icon name='keyhole'>
+			<gated()>
+	def render
+		<self>
+			<div.row>
+				<span> "row {S.label}"
+				<lock()>
+				<em> "end"
+
+add 'dropped', 'a-drop', (do {label: 'Ada', gated: yes}), do
+	S.label = 'Eve'
+
+# The same shape with a plain element in place of the component.
+tag a-drop-el
+	def gated
+		<b.gate> "gated {S.label}"
+	def lock
+		if S.gated
+			<b.gate> "keyhole"
+			<gated()>
+	def render
+		<self>
+			<div.row>
+				<span> "row {S.label}"
+				<lock()>
+				<em> "end"
+
+add 'dropped-el', 'a-drop-el', (do {label: 'Ada', gated: yes}), do
+	S.label = 'Eve'
+
+# Nodes that code adds outside a render during the adoption. `a-out-self`
+# appends a node to itself in `rendered`. `a-outside` appends a node to its
+# element `$box` in `rendered`. The claim keeps these nodes.
+tag a-out-self
+	prop label
+	def rendered
+		unless #note
+			#note = <i.note> "note"
+			appendChild(#note)
+	def render
+		<self> <b> label
+
+tag a-outside
+	def rendered
+		unless #tag
+			#tag = <i.tag> "tag"
+			$box.appendChild(#tag)
+	def render
+		<self>
+			<a-out-self label=S.name>
+			<div$box.box> <b> "box"
+			<p.after> "after {S.name}"
+
+add 'outside', 'a-outside', (do {name: 'Ada'}), (do S.name = 'Eve')
+
+# Content that `renderHTML` sets from a source text. The server writes the
+# hash of the source in `data-ssr-s`. The browser keeps the server nodes when
+# it sets the same source, and does not call the render function. In the
+# browser, the setter changes the links after the call, also the server links.
+def renderSource source
+	S.sourceRenders++
+	return '' unless source
+	let html = source.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/\[(.+?)\]\((.+?)\)/g,'<a href="$2">$1</a>')
+	return "<p>{html}</p>"
+
+extend class Element
+	set srcmd value
+		if #srcmd =? value
+			renderHTML(value,renderSource,'case-md')
+			# the server DOM does not query elements
+			if $web$
+				for a in querySelectorAll('a')
+					a.target = '_blank'
+
+tag a-sources
+	def render
+		<self>
+			<article.src srcmd=S.src>
+			<div.none srcmd=S.none>
+			<p.after> "after {S.label}"
+
+const SRC = 'Learn **Imba** with [the docs](/docs).'
+
+# The server HTML of an `<article.src>` whose content a server sets with
+# `innerHTML=`. The server writes the hash of that HTML.
+export def innerHTMLArticle html
+	let el = <article.src>
+	el.innerHTML = html
+	writeHTML(el,adoptable: yes).html
+
+add 'sources', 'a-sources', (do {src: SRC, none: '', label: 'Ada', sourceRenders: 0}), do
+	S.label = 'Eve'
+	S.src = SRC + ' **new**'
+
+# Elements with `ease` that the server HTML shows: a component with
+# `<self ease>`, an element in a branch, a tag that a method returns, and the
+# items of a keyed list and of a list without keys. The update adds an
+# element and a component with `ease`. A card writes the calls of its enter
+# hooks to S.hooks, and the root writes each enter event to S.events.
+
+# The run (`app` or `fresh`) that holds `el`
+def rootOf el
+	el.closest('[data-root]')..dataset.root or 'out'
+
+# The name of an element with `ease` in S.events
+def easeName el
+	return "card {el.data}" if el.localName == 'a-ease-card'
+	let kind = ['tip','badge','item','idx','more'].find do el.classList.contains($1)
+	return "{kind} {el.textContent}" if kind == 'item' or kind == 'idx'
+	return kind
+
+tag a-ease-card
+	css o:1 @off:0 ease:400ms
+	def transition-in-init t
+		S.hooks.push("{data} init {rootOf(self)}")
+	def transition-in t
+		S.hooks.push("{data} in {rootOf(self)}")
+	def transition-in-end t
+		S.hooks.push("{data} end {rootOf(self)}")
+	def render
+		<self ease> <span> "card {data} {S.label}"
+
+tag a-eased
+	css .tip, .badge, .item, .idx, .more o:1 @off:0 ease:400ms
+	def badge
+		<b.badge ease> "badge {S.label}"
+	def entered e
+		S.events.push("{easeName(e.target)} {e.type} {rootOf(e.target)}")
+	def render
+		<self @in=entered @inend=entered>
+			<a-ease-card data='one'>
+			if S.open
+				<p.tip ease> "tip {S.label}"
+			<(badge!)>
+			<ul> for item in S.items
+				<li.item key=item ease> item
+			<ol> for item in S.items
+				<li.idx ease> item
+			if S.more
+				<p.more ease> "more {S.label}"
+				<a-ease-card data='two'>
+
+add 'eased', 'a-eased', (do {label: 'Ada', open: yes, items: ['x','y'], more: no, hooks: [], events: []}), do
+	S.label = 'Eve'
+	S.more = yes
+
+# The label of an element with `ease` in the checks of case `eased`
+def easeLabel el
+	return "card {el.data}" if el.localName == 'a-ease-card'
+	let kind = ['tip','badge','item','idx','more'].find do el.classList.contains($1)
+	"{el.localName}.{kind}"
+
+# The state of case `eased` in `app`: the animations that are not in
+# `before`, the opacity of each element with `ease`, the calls of the enter
+# hooks of the cards, and the enter events.
+def easeState app, before
+	{
+		hooks: S.hooks.slice!
+		events: S.events.slice!
+		anims: global.document.getAnimations!.filter(do(a) !before.has(a) and a.effect..target and app.contains(a.effect.target)).map(do(a) "{easeLabel(a.effect.target)} {a.transitionProperty}")
+		opacity: Array.from(app.querySelectorAll('._ease_')).map(do(el) "{easeLabel(el)} {global.getComputedStyle(el).opacity}")
+	}
+
+# The elements with `ease` of the server HTML of case `eased`
+const EASED = ['badge','card one','idx x','idx y','item x','item y','tip']
+
+# Returns the names of the checks of case `eased` that fail for the result
+# `r` of `runCase`. The adoption starts no animation, and each element with
+# `ease` is at its end opacity. Each one has one `in` and one `inend` event,
+# as in a client render, and the card has its three enter hooks. After the
+# update, the new elements enter with their transition, and no element of
+# the adoption enters again.
+export def easeFaults r
+	let e = r.ease
+	let a = r.easeAfter
+	let appEvents = do(s) s.events.filter(do $1.endsWith(' app')).map(do $1.slice(0,-4))
+	let fails = []
+	fails.push('animations') if e.anims.length
+	fails.push('opacity') unless e.opacity.length == EASED.length and e.opacity.every(do $1.endsWith(' 1'))
+	fails.push('events') unless appEvents(e).sort!.join! == EASED.flatMap(do [$1 + ' in',$1 + ' inend']).sort!.join!
+	fails.push('hooks') unless e.hooks.join! == 'one init app,one in app,one end app'
+	fails.push('events after the update') unless appEvents(a).filter(do $1.endsWith(' in')).sort!.join! == 'card two in,more in'
+	fails.push('animations after the update') unless a.anims.includes('p.more opacity') and a.anims.includes('card two opacity')
+	fails.push('hooks after the update') unless a.hooks.includes('two in app')
+	return fails
 
 # ---------------------------------------------------------------------------
 
@@ -583,6 +1075,7 @@ export def runCase id, name
 		let moves = new global.MutationObserver(do yes)
 		moves.observe(global.document.body,childList: yes, subtree: yes)
 		let classes = watchClasses(global.document.body)
+		let animsBefore = name == 'eased' ? new Set(global.document.getAnimations!) : null
 		let result = null
 		startCounting!
 		adopt(root,dev: yes, done: do(r) result = r)
@@ -603,6 +1096,9 @@ export def runCase id, name
 		res.total = before.length
 		res.kept = before.filter(do $1.isConnected and root.contains($1)).length
 		res.mounted = root.mounted?
+		# the calls of the render function of `renderHTML` (case `sources`)
+		res.sourceRenders = S.sourceRenders
+		res.ease = easeState(app,animsBefore) if name == 'eased'
 		# the nodes that the adoption added, in the root and outside it (the
 		# content of teleports)
 		let added = allNodes(global.document.body).filter(do !bodyBefore.has($1))
@@ -615,6 +1111,9 @@ export def runCase id, name
 		# a new client render with the same state
 		setState(name)
 		imba.mount(newRoot(c),fresh)
+		# the elements with `ease` of the client render enter when the render
+		# places them, and their enter ends in a promise callback
+		await frame! if name == 'eased'
 		res.mounts = {adopted: mountsAdopted, fresh: S.mounts.slice!}
 		res.adopted = ser(app)
 		res.expected = ser(fresh)
@@ -635,6 +1134,7 @@ export def runCase id, name
 		await frame!
 		stopCounting!
 		res.updateCreated = created!
+		res.easeAfter = easeState(app,animsBefore) if name == 'eased'
 		res.adoptedAfter = ser(app)
 		res.expectedAfter = ser(fresh)
 		res.copiesAfter = copies! if name == 'teleports'

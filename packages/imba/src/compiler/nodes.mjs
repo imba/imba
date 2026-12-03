@@ -16527,8 +16527,18 @@ class TagLike extends Node {
     );
   }
 
+  // The node that owns the render context of a dynamic tag. A tag that a
+  // method returns into that context is placed under this node, so a child
+  // of a component uses the slot that the child goes into.
+  contextOwner() {
+    let frag = this.fragment();
+    // an `if` or `switch` block places its tags where it is placed
+    while (frag instanceof TagSwitchFragment) frag = frag.fragment();
+    return frag instanceof TagSlotProxy ? frag.ref() : this.parentCache();
+  }
+
   renderContextFn() {
-    return "" + this.parentCache() + "[" + this.gsym("#getRenderContext") + "]";
+    return "" + this.contextOwner() + "[" + this.gsym("#getRenderContext") + "]";
   }
 
   // The child context of a keyed-list item, without making it current.
@@ -16538,7 +16548,7 @@ class TagLike extends Node {
 
   dynamicContextFn() {
     return (
-      "" + this.parentCache() + "[" + this.gsym("#getDynamicContext") + "]"
+      "" + this.contextOwner() + "[" + this.gsym("#getDynamicContext") + "]"
     );
   }
 
@@ -18189,6 +18199,9 @@ class Tag extends TagLike {
     if (isSlot) {
       // the slot is not supposed to be inserted immediately
       params[1] = "null";
+      // The fragment of the fallback content gets the node that the slot is
+      // placed under. The runtime uses it to adopt the server nodes there.
+      params[2] = fragment.tvar();
     }
 
     // A tag that is created detached (an `if` branch, a keyed list item, a
@@ -18209,6 +18222,11 @@ class Tag extends TagLike {
         place = fragment.tvar();
       }
       if (place && !this.option("reference")) params[4] = place;
+    } else if (this.option("slotted") && !isSelf && !isSlot) {
+      // The only child of a slot (its fallback content) is placed where the
+      // slot is placed.
+      place = this.option("slotPlace");
+      if (place && !this.option("reference")) params[isFragment ? 2 : 4] = place;
     }
 
     var ctor = M(
@@ -18220,7 +18238,17 @@ class Tag extends TagLike {
       // TODO need to ensure that the name is resolved outside of render
       // what if it is on root?
       let par = params[1];
+      let refName = helpers.toValidIdentifier(this.option("reference").c());
       params[1] = "null";
+      // The getter of the reference makes the element, and the runtime gives
+      // the place of the creation call. During an adoption of server HTML,
+      // that place gives the server element of the reference, also when the
+      // render reads the reference before its place.
+      if (!STACK.tsc()) {
+        while (params.length < 4) params.push("null");
+        params[4] =
+          "" + this.runtime().getReferencePlace + "(this,'" + refName + "')";
+      }
       ctor = M("" + this.create_() + "(" + params.join(",") + ")", tagType);
       this.set({ ctor: ctor });
       // ctor = OP('=',OP('.',scope__.context,option(:reference)),LIT(ctor)).c()
@@ -18233,7 +18261,7 @@ class Tag extends TagLike {
       if (place && !STACK.tsc()) {
         let args = [
           this.scope__().context().c(),
-          "'" + helpers.toValidIdentifier(this.option("reference").c()) + "'",
+          "'" + refName + "'",
           par,
         ];
         if (par == "null") args.push(place);
@@ -18266,7 +18294,7 @@ class Tag extends TagLike {
 
       if (decl && !STACK.tsc()) {
         let head = decl._head || (decl._head = []);
-        let ref = helpers.toValidIdentifier(this.option("reference").c());
+        let ref = refName;
         let gen = this.option("ctor");
         // let sym = STACK.getSymbol
         // let body = "return this[{sym}] || (this[{sym}] = {gen})"
@@ -18541,7 +18569,11 @@ class Tag extends TagLike {
       } else if (isSlot && this._consumed.length == 1) {
         // single child can act as slot?
         // if it is a string we dont really want to insert it at all
-        this._consumed[0].set({ detached: true, slotted: true });
+        this._consumed[0].set({
+          detached: true,
+          slotted: true,
+          slotPlace: fragment.tvar(),
+        });
         this._consumed[0]._tvar = this.tvar();
         this._consumed[0]._parent = parent;
 

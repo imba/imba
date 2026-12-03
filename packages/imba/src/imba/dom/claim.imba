@@ -1,6 +1,8 @@
 # imba$stdlib=1
-import {hashString} from './hash'
+import {hashString,sourceHash} from './hash'
 import {claim,claimDOM} from './claim-state'
+import {renderContext} from './context'
+import {commit} from '../scheduler'
 
 # The claim functions of `adopt`, which `import 'imba/adopt'` loads: the first
 # browser render of an adopted component takes the server nodes instead of
@@ -9,6 +11,11 @@ import {claim,claimDOM} from './claim-state'
 # A node under adoption has `##claimAt`: the next server child that a
 # creation call under it takes, or `null` after the last child. A node that
 # is not under adoption has no `##claimAt` (`undefined`).
+# An element under adoption has `##claimLast`: its last server child. The
+# `##claimLast` of a slot under adoption is the last server child of the
+# element that holds the slot. The claim takes and removes only the nodes up
+# to that child, so a node that code appends during the adoption (for
+# example in `rendered`) stays.
 # A node that a creation call made because the server node did not fit has
 # `##claimRef`: the server node that was at the cursor. The new node replaces
 # that server node when it is inserted.
@@ -34,7 +41,8 @@ def pathOf node
 		el = el.parentNode
 	return parts.join(' > ')
 
-# Records a repair. `kind` is one of: element, text, comment, class, end, extra.
+# Records a repair. `kind` is one of: element, text, comment, class, end,
+# extra, html, unit.
 def claimNote kind, holder, want, got
 	claim.repaired++
 	if claim.dev
@@ -53,6 +61,23 @@ def claimParentOf holder
 # The cursor of `holder`.
 def claimCursor holder
 	holder.##claimAt
+
+# The server node after `node` at the cursor of `holder`, or null after the
+# last server child (`##claimLast` of the holder).
+def claimAfter holder, node
+	node == holder.##claimLast ? null : node.nextSibling
+
+# Starts the cursor of the element `el` at its first server child.
+def openCursor el
+	el.##claimAt = el.firstChild
+	el.##claimLast = el.lastChild
+	return
+
+# Ends the cursor of `holder`.
+def closeCursor holder
+	holder.##claimAt = undefined
+	holder.##claimLast = undefined
+	return
 
 # Whether `node` is the fragment `frag` or is inside it (through the fragments
 # and lists that own `node`, up to the first element).
@@ -75,13 +100,6 @@ def claimSettle holder, node
 		frag.#claimEndPending = no
 	return
 
-# The place that `getReference` gives to the getter of a reference element,
-# for a creation call without a parent or a place. Only one call takes it.
-def claimRefPlace
-	let place = claim.refPlace
-	claim.refPlace = null
-	return place
-
 # Whether the class strings `a` and `b` have the same class names, in any
 # order and number. `_ssr_` does not count.
 def sameClasses a, b
@@ -94,27 +112,64 @@ def sameClasses a, b
 	return yes
 
 # The node with the cursor for a node made under `node` (an element, a
-# fragment or a list), or null when `node` is not under adoption.
+# fragment or a list), or null when `node` is not under adoption. During the
+# run of a unit that waited, the first node made under the place of its call
+# site is the view root: it gets the cursor at the server node of the unit.
 def claimHolderFor node
+	if claim.unitAt and node == claim.unitPlace
+		let at = claim.unitAt
+		claim.unitAt = null
+		return at
 	let holder = node..#claimHolder
 	if holder and holder.##claimEnds and holder.##claimEnds.length
 		claimSettle(holder,node)
 	return holder
 
+# Whether the element `el` has all class names of the class string `flags`.
+def hasClasses el, flags
+	return yes unless flags
+	let have = String(el.getAttribute('class') or '').split(/\s+/)
+	for name in String(flags).split(/\s+/)
+		return no if name and have.indexOf(name) == -1
+	return yes
+
 # Takes the element at the cursor of `holder` when its tag name is `name`
-# (and its `is` attribute is `isName`).
-def claimElementAt holder, name, isName
+# (and its `is` attribute is `isName`). When the element at the cursor has
+# another tag name, the claim can take the next server node (see
+# `claimPastExtra`). `flags`: the static classes of the creation call.
+def claimElementAt holder, name, isName, flags
 	let at = claimCursor(holder)
 	if at and at.nodeType == 1 and at.localName == name
-		if !isName or at.getAttribute('is') == isName
-			holder.##claimAt = at.nextSibling
-			claim.claimed++
-			return at
-	return null
+		return null unless claimFree(holder,at,isName)
+	else
+		at = claimPastExtra(holder,at,name,isName,flags)
+		return null unless at
+	holder.##claimAt = claimAfter(holder,at)
+	claim.claimed++
+	return at
+
+# Whether a creation call under `holder` can take the server element `el`
+# that has its tag name, with the `is` attribute `isName`.
+def claimFree holder, el, isName
+	# only its getter takes the server element of a reference that the
+	# render reads before its place (see claimReferencePlace)
+	return no if claim.early and el.##claimEarly and el.##claimEarly != holder
+	return !isName or el.getAttribute('is') == isName
+
+# When the server element `at` has another tag name than `name`, and the next
+# server node has the tag name `name` and the static classes `flags`, no
+# render places `at`: removes `at` and returns the next node. Else null.
+def claimPastExtra holder, at, name, isName, flags
+	return null unless at and at.nodeType == 1 and !(claim.early and at.##claimEarly)
+	let next = claimAfter(holder,at)
+	return null unless next and next.nodeType == 1 and next.localName == name
+	return null unless hasClasses(next,flags) and claimFree(holder,next,isName)
+	claimRemoveRange(holder,at,next)
+	return next
 
 # Starts the adoption of the children of a claimed element.
 def claimChildren el
-	el.##claimAt = el.firstChild
+	openCursor(el)
 	claim.holders.push(el)
 	if claim.dev
 		let attrs = {}
@@ -129,15 +184,37 @@ def claimChildren el
 def claimMissed holder, node, want
 	let at = claimCursor(holder)
 	node.##claimRef = at
-	holder.##claimAt = at.nextSibling if at
+	holder.##claimAt = claimAfter(holder,at) if at
 	claim.created++
 	claimNote('element',holder,want,at)
 	return node
+
+# Marks the server element `el`, which a creation call without a parent took
+# under `holder`. A render places such an element later, for example a tag
+# that a method returns.
+def claimPend holder, el
+	el.##claimUnplaced = yes
+	(holder.##claimPending ||= []).push(el)
+	return
+
+# Removes the server elements that creation calls without a parent took under
+# `holder` and that no render placed. A client render does not put such an
+# element in the page.
+def claimDropPending holder
+	for el in holder.##claimPending
+		continue unless el.##claimUnplaced
+		el.##claimUnplaced = no
+		continue unless el.parentNode
+		claimNote('extra',holder,'nothing',el)
+		el.parentNode.removeChild(el)
+	holder.##claimPending = undefined
+	return
 
 # Inserts `node` into `parent` during an adoption render, and returns yes
 # when that is done: a server node is already in place, and a node from
 # `claimMissed` replaces its server node.
 def claimInsert node, parent
+	node.##claimUnplaced = no if node.##claimUnplaced
 	return yes if node.parentNode == parent
 	let ref = node.##claimRef
 	if ref !== undefined
@@ -170,10 +247,10 @@ def claimEndComment holder, data
 	let at = claimCursor(holder)
 	let n = at
 	while n and !(n.nodeType == 8 and n.data == data)
-		n = n.nextSibling
+		n = claimAfter(holder,n)
 	if n
 		claimRemoveRange(holder,at,n) if at != n
-		holder.##claimAt = n.nextSibling
+		holder.##claimAt = claimAfter(holder,n)
 		claim.claimed++
 		return n
 	let c = global.document.createComment(data)
@@ -193,7 +270,7 @@ def claimPlace holder, item
 
 	if type === 'undefined' or item === null
 		if at and at.nodeType == 8 and at.data == ''
-			holder.##claimAt = at.nextSibling
+			holder.##claimAt = claimAfter(holder,at)
 			claim.claimed++
 			return at
 		let c = global.document.createComment('')
@@ -207,13 +284,13 @@ def claimPlace holder, item
 		if at and at.nodeType == 8 and at.data == '|'
 			# A separator or an empty text on the server
 			if txt === ''
-				holder.##claimAt = at.nextSibling
+				holder.##claimAt = claimAfter(holder,at)
 				claim.claimed++
 				return at
 			sep = yes
-			at = holder.##claimAt = at.nextSibling
+			at = holder.##claimAt = claimAfter(holder,at)
 		if at and at.nodeType == 3
-			holder.##claimAt = at.nextSibling
+			holder.##claimAt = claimAfter(holder,at)
 			claim.claimed++
 			if at.data !== txt
 				claimNote('text',holder,txt,at)
@@ -229,20 +306,28 @@ def claimPlace holder, item
 			claimReplace(holder,t,at,'text')
 		return t
 
+	item.##claimUnplaced = no if item.##claimUnplaced
 	if item.parentNode and item.parentNode == par
 		# claimed: already in place
-		return item
+		return claimPlaced(item,par)
 
 	if item.#claimPlaceIn
 		return item.#claimPlaceIn(holder)
 
 	# A node from `claimMissed`: it replaces its server node (the repair is
 	# noted already)
-	return item if par and claimInsert(item,par)
+	return claimPlaced(item,par) if par and claimInsert(item,par)
 
 	# A node from elsewhere: it takes the place of the server node at the cursor
 	claimReplace(holder,item,at,'element')
-	return item
+	return claimPlaced(item,par)
+
+# Returns `node`, which claimPlace has put in `par`. In a client render,
+# `#placeChild` calls `#insertInto` of each element that it places, and an
+# element can replace that method (`ease` does). claimPlace calls it too.
+def claimPlaced node, par
+	node.#insertInto(par) if par and node isa global.Element
+	return node
 
 # Puts `node` at the cursor of `holder`, in place of the server node `old`.
 def claimReplace holder, node, old, kind
@@ -250,7 +335,7 @@ def claimReplace holder, node, old, kind
 	let at = claimCursor(holder)
 	claimNote(kind,holder,describeNode(node),old or at)
 	if old and par and old.parentNode == par
-		holder.##claimAt = old.nextSibling if old == at
+		holder.##claimAt = claimAfter(holder,old) if old == at
 		par.replaceChild(node,old)
 		return node
 	par.insertBefore(node,at and at.parentNode == par ? at : null) if par
@@ -280,7 +365,8 @@ def claimMarker key, receiver
 		return n if n.data.charCodeAt(0) == 91 and n.data.slice(1) == key
 	return null
 
-# Removes the server nodes that no creation call took, and ends the cursors.
+# Removes the server nodes that no creation call took or that no render
+# placed, and ends the cursors.
 def sweep
 	let holders = claim.holders
 	claim.holders = []
@@ -294,12 +380,14 @@ def sweep
 			# inline fragments that end with their holder
 			claimSettle(h,h) if h.##claimEnds.length
 			h.##claimEnds = undefined
+		claimDropPending(h) if h.##claimPending
 		let at = claimCursor(h)
 		let par = claimParentOf(h)
 		# a slot ends at its end comment; the node that holds it sweeps the rest
 		if at and par and at.parentNode == par and !h.#isSlot
-			claimRemoveRange(h,at,null)
-		h.##claimAt = undefined
+			let last = h.##claimLast
+			claimRemoveRange(h,at,last and last.parentNode == par ? last.nextSibling : null)
+		closeCursor(h)
 	return
 
 # Ends the cursors of the nodes from index `mark` of the holders, when the
@@ -308,19 +396,23 @@ def claimAbandon mark
 	let i = mark
 	while i < claim.holders.length
 		let h = claim.holders[i++]
-		h.##claimAt = undefined
+		closeCursor(h)
 		h.##claimEnds = undefined
+		h.##claimPending = undefined
 	claim.holders.length = mark
 	return
 
 # Ends the claim of a waiting component that is not in the page any more.
 def claimRelease comp
-	comp.##claimAt = undefined
+	closeCursor(comp)
 	claim.holders = claim.holders.filter do(h)
 		return yes unless h.##up == comp
-		h.##claimAt = undefined
+		closeCursor(h)
 		return no
 	return
+
+# The attributes that the server writes for the adoption only.
+const ADOPT_ATTRS = new Set(['data-ssr','data-ssr-h','data-ssr-s'])
 
 def devCheck
 	let list = claim.snapshots
@@ -331,14 +423,14 @@ def devCheck
 		for attr in el.attributes
 			let name = attr.name
 			seen[name] = yes
-			continue if name == 'data-ssr' or name == 'data-ssr-h'
+			continue if ADOPT_ATTRS.has(name)
 			let before = attrs[name]
 			continue if name == 'class' and sameClasses(before,attr.value)
 			if before !== attr.value
 				claim.repaired++
 				claim.report.push(kind: (name == 'class' ? 'class' : 'attribute'), want: "{name}={attr.value}", got: before === undefined ? 'nothing' : "{name}={before}", path: pathOf(el))
 		for own name,value of attrs
-			continue if seen[name] or name == 'data-ssr' or name == 'data-ssr-h'
+			continue if seen[name] or ADOPT_ATTRS.has(name)
 			continue if name == 'class' and sameClasses(value,'')
 			claim.repaired++
 			claim.report.push(kind: 'attribute', want: 'nothing', got: "{name}={value}", path: pathOf(el))
@@ -394,15 +486,16 @@ def claimFinish
 			global.setTimeout(claimDeferred,0)
 	else
 		claim.markers = null
+		claim.early = 0
 	return
 
 # Whether the current task has used its time budget.
 def claimOverBudget
 	claim.budget < Infinity and (global.performance.now! - claim.slice) > claim.budget
 
-# Renders the components that wait, in tree order. A task renders at least one
-# of them, and ends when it has used its time budget.
-# The setters stay replaced for the whole task, not for each component.
+# Renders the parts that wait (components and render units), in tree order. A
+# task renders at least one of them, and ends when it has used its time budget.
+# The setters stay replaced for the whole task, not for each part.
 def claimDeferred
 	claim.slice = global.performance.now!
 	claim.running = yes
@@ -410,17 +503,20 @@ def claimDeferred
 	try
 		while claim.deferred.length
 			let c = claim.deferred.shift!
-			if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
-				continue
-			unless c.isConnected
-				claimRelease(c)
-				continue
-			claim.mounts.push(c)
-			try
-				c.commit!
-			catch e
-				# the server nodes of `c` stay; the next components go on
-				global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+			if c isa UnitWait
+				claimUnitTask(c)
+			else
+				if c.##claimAt === undefined or (c.__F & $EL_RENDERED$)
+					continue
+				unless c.isConnected
+					claimRelease(c)
+					continue
+				claim.mounts.push(c)
+				try
+					c.commit!
+				catch e
+					# the server nodes of `c` stay; the next parts go on
+					global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
 			if claim.deferred.length and claimOverBudget!
 				claimMount! if claim.mounts.length
 				global.setTimeout(claimDeferred,0)
@@ -429,9 +525,10 @@ def claimDeferred
 		claimMount! if claim.mounts.length
 		# nothing waits: the slots of components that did not render end here
 		for h in claim.holders
-			h.##claimAt = undefined
+			closeCursor(h)
 		claim.holders = []
 		claim.markers = null
+		claim.early = 0
 		claim.scheduled = no
 	finally
 		claim.running = no
@@ -558,6 +655,18 @@ def keepHTML set
 			claimNote('html',this,"innerHTML={JSON.stringify(str.slice(0,24))}",this.firstChild)
 		set.call(this,value)
 
+# Whether the claimed element `el` keeps its server nodes for the content that
+# `renderHTML` sets from `source` with the render function that `id` names.
+# The server writes the hash of the source in `data-ssr-s`.
+def claimSource el, source, id
+	let hash = el.getAttribute('data-ssr-s')
+	return no if hash === null
+	el.removeAttribute('data-ssr-s')
+	return no if hash != sourceHash(source,id)
+	# the claim takes the nodes after the content
+	el.##claimAt = nodeAfterHTML(el,hash)
+	return yes
+
 # Replaces the setters of KEEP, INPUTS, `setAttribute`, `setAttributeNS` and
 # `innerHTML` while a claim runs.
 def claimPatch
@@ -622,15 +731,20 @@ def claimText el, text
 # Gives an adopted element the class of a new element: its static classes
 # `flags`. The render and other code then add their classes as they do in a
 # client render. A static class that the server HTML does not have is a repair.
-def claimClasses el, flags, svg
+# With `keep` (the view root of a unit that waited), the classes in the
+# `flags` of `el`, which its call site wrote before the run, stay.
+def claimClasses el, flags, svg, keep
 	let cur = el.getAttribute('class')
-	return if sameClasses(cur,flags)
+	return if !keep and sameClasses(cur,flags)
 	let have = cur ? cur.split(' ') : []
 	for name in (flags or '').split(' ')
 		if name and have.indexOf(name) == -1
 			claimNote('class',el,flags.trim!,el)
 			break
-	if flags
+	if keep and el.$flags
+		el.flags$ext = flags or ''
+		el.flagSync$!
+	elif flags
 		svg ? el.setAttribute('class',flags) : (el.className = flags)
 	else
 		el.removeAttribute('class')
@@ -640,13 +754,14 @@ def claimClasses el, flags, svg
 # element at the cursor, or a new element. `svg`: an SVG element.
 def claimElement name, parent, flags, text, place, svg
 	let make = svg ? claimDOM.svg : claimDOM.element
-	let holder = claimHolderFor(parent or place or claimRefPlace!)
+	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
-	let el = claimElementAt(holder,name)
+	let el = claimElementAt(holder,name,null,flags)
 	if el
 		claimChildren(el)
-		claimClasses(el,flags,svg)
+		claimClasses(el,flags,svg,holder.#claimKeep)
 		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
+		claimPend(holder,el) unless parent
 	else
 		el = make(name,null,flags,text)
 		claimMissed(holder,el,"<{name}>")
@@ -668,9 +783,11 @@ def claimComponentAt holder, name, parent, flags, text
 	if typ
 		# without customized built-in elements (Safari) the component is made new
 		return null unless dom.builtins
-		el = claimElementAt(holder,typ,cmpname)
+		el = claimElementAt(holder,typ,cmpname,flags)
+		# a new element of such a component has no `is` attribute
+		el.removeAttribute('is') if el
 	else
-		el = claimElementAt(holder,cmpname)
+		el = claimElementAt(holder,cmpname,null,flags)
 	return null unless el
 
 	if claim.dev
@@ -681,7 +798,11 @@ def claimComponentAt holder, name, parent, flags, text
 
 	el.##parent = parent
 	unless el.__F & $EL_INITED$
-		el.##claimAt = el.firstChild
+		openCursor(el)
+		# a component goes in the holders when its first render starts
+		# (`claimCommit`); an element with a plain tag name (`<{'div'}>`)
+		# does not render
+		claim.holders.push(el) unless dom.types[name]
 		el.#__init__!
 		el.##inited!
 	if el.__F & $EL_RENDERED$ and el.setup
@@ -689,7 +810,11 @@ def claimComponentAt holder, name, parent, flags, text
 		# setup only when the component has one, so hide it until the end.
 		Object.defineProperty(el,'setup',value: null, configurable: yes, writable: yes)
 		claim.islands.push(el)
-	claim.mounts.push(el)
+	if holder isa ReferenceAt
+		# a reference that the render reads before its place mounts at its place
+		holder.mount = yes
+	else
+		claim.mounts.push(el)
 
 	if text !== null
 		el.#getSlot('__').text$(text)
@@ -709,22 +834,95 @@ def claimComponentAt holder, name, parent, flags, text
 # server element at the cursor, or a new component.
 def claimComponent name, parent, flags, text, place
 	let make = claimDOM.component
-	let holder = claimHolderFor(parent or place or claimRefPlace!)
+	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
 	let el = claimComponentAt(holder,name,parent,flags,text)
-	return el if el
+	if el
+		claimPend(holder,el) unless parent
+		return el
 	el = make(name,parent,flags,text)
 	claimMissed(holder,el,"<{name.nodeName or name}>")
 	return el
 
 # Returns the reference element `name` (`<div$name>`) of `owner`. Its getter
-# takes the server element under `place`.
+# takes the server element under `place`. When the render read the reference
+# before this place, the getter took its server element then: here the
+# cursor moves after that element, and a component goes in the mount list.
 def claimReference owner, name, place
+	let before = owner.hasOwnProperty(name)
+	let el
 	claim.refPlace = place
 	try
-		return owner[name]
+		el = owner[name]
 	finally
 		claim.refPlace = null
+	if before
+		let node = el.##claimRef or el
+		claimSkipTo(claimHolderFor(place),node)
+		let at = node.##claimEarly
+		if at
+			node.##claimEarly = null
+			claim.early--
+			claim.mounts.push(el) if at.mount
+	return el
+
+# A cursor at the server element `el`, outside the cursor of its parent: a
+# creation call under it takes `el`, and no node after it. `keep`: see
+# `claimClasses`.
+class ElementAt
+	def constructor el, keep = no
+		##claimAt = el
+		##claimLast = el
+		#claimParent = el.parentNode
+		#claimKeep = keep
+
+	get #claimHolder
+		self
+
+# The cursor of the server element of a reference that the render reads
+# before its place.
+class ReferenceAt < ElementAt
+	# yes when the component of the reference took the element
+	mount = no
+
+# The place for the creation call in the getter of the reference `name` of
+# `owner`: the place that `claimReference` gives, or, when the render reads
+# the reference before its place, the server element of the reference. The
+# server marks that element with the `data-ssr` number of `owner` in
+# `data-ssr-ref`.
+def claimReferencePlace owner, name
+	let place = claim.refPlace
+	if place
+		claim.refPlace = null
+		return place
+	return null if owner.##claimAt === undefined
+	let id = owner.getAttribute('data-ssr')
+	return null unless id
+	for el in owner.querySelectorAll("[data-ssr-ref=\"{id}\"]")
+		if el.classList.contains(name)
+			el.removeAttribute('data-ssr-ref')
+			let at = new ReferenceAt(el)
+			el.##claimEarly = at
+			claim.early++
+			return at
+	return null
+
+# Moves the cursor of `holder` after the server node `node`, which a creation
+# call took before the render came to its place. The server nodes from the
+# cursor up to `node` are removed. When `node` is not at or after the cursor,
+# the cursor stays.
+def claimSkipTo holder, node
+	return unless holder and node
+	let par = claimParentOf(holder)
+	return unless par and node.parentNode == par
+	let at = claimCursor(holder)
+	let n = at
+	while n and n != node
+		n = claimAfter(holder,n)
+	return unless n
+	claimRemoveRange(holder,at,node) if at != node
+	holder.##claimAt = claimAfter(holder,node)
+	return
 
 # Places `item` as the next child of `node`. Returns null when `node` is not
 # under adoption.
@@ -732,8 +930,9 @@ def claimPlaceUnder node, item
 	let holder = claimHolderFor(node)
 	holder ? claimPlace(holder,item) : null
 
-# The fragment `frag`, made under `parent`. Its children follow, so it takes
-# its end comment when the next node outside it is made.
+# The fragment `frag`, made under `parent` or placed under it later. Its
+# children follow, so it takes its end comment when the next node outside it
+# is made.
 def claimFragment frag, parent
 	let holder = claimHolderFor(parent)
 	return unless holder
@@ -756,7 +955,7 @@ def claimPlaceFragment frag, holder
 			let at = claimCursor(holder)
 			if at != start and at and at.parentNode == par
 				claimRemoveRange(holder,at,start)
-			holder.##claimAt = frag.#end.nextSibling
+			holder.##claimAt = claimAfter(holder,frag.#end)
 	elif !frag.#isSlot and frag.#claimHolder
 		frag.#end = claimEndComment(claimHolderFor(frag),'slot')
 	else
@@ -776,8 +975,12 @@ def claimSlot el, slot, name
 	let id = el.getAttribute('data-ssr')
 	let marker = id and claimMarker((name == '__' ? id : "{id}.{name}"),el)
 	if marker
-		slot.##claimAt = marker.nextSibling
+		# the element of the marker is the component, or an element of its
+		# template that the claim did not reach yet
+		let par = marker.parentNode
+		slot.##claimLast = par.##claimLast !== undefined ? par.##claimLast : par.lastChild
 		slot.#claimStart = marker
+		slot.##claimAt = claimAfter(slot,marker)
 		claim.holders.push(slot)
 	return
 
@@ -813,6 +1016,126 @@ def claimDefer comp
 	claim.deferred.push(comp)
 	return yes
 
+# A render unit (`imba.unit`) whose `fn` waits for a later task. `ctx` is the
+# render context of its call site, `node` the server element of its view root.
+class UnitWait
+	def constructor fn, ctx, node
+		self.fn = fn
+		self.ctx = ctx
+		self.node = node
+		self.done = no
+
+# Calls the unit `fn` and returns its view root. Past the time budget of an
+# adoption render, when the server node of the view root is an element that is
+# not a component, it returns that element and `fn` runs in a later task.
+def claimUnit fn
+	let ctx = renderContext.context
+	let wait = ctx and ctx.#unitWait
+	# the call site renders again before the unit ran
+	return claimRunUnit(wait,fn) if wait
+	# in the run of a unit, a unit at the same place (a view that returns
+	# another view) runs at once
+	return fn! if claim.depth == 0 or !ctx or claim.unitAt or !claimOverBudget!
+	let holder = claimHolderFor(ctx._)
+	let node = holder and claimCursor(holder)
+	unless node isa global.HTMLElement and node.localName.indexOf('-') == -1 and !node.hasAttribute('is') and !node.##claimEarly
+		return fn!
+	holder.##claimAt = claimAfter(holder,node)
+	wait = ctx.#unitWait = new UnitWait(fn,ctx,node)
+	claim.deferred.push(wait)
+	claim.waiting++
+	claimHideClass(node)
+	return node
+
+# Removes the class of the server element `node` of a waiting unit. The
+# classes that its call site and other code then write go into the `flags` of
+# `node`, as for a new element. `#afterVisit`, the last call of the call site
+# on `node`, shows the server class again until the unit runs.
+def claimHideClass node
+	node.##claimClass = node.getAttribute('class')
+	node.removeAttribute('class')
+	node.#afterVisit = showClass
+	return
+
+# The `#afterVisit` of the server element of a waiting unit, for one visit of
+# its call site: the usual `#afterVisit` runs, then the server class shows again.
+const showClass = do(flags)
+	delete this.#afterVisit
+	this.#afterVisit(flags)
+	claimShowClass(this)
+
+# Shows the server class of a waiting unit again. `flags$ext` gets the server
+# class, so a change of the `flags` of `node` before the run keeps the server
+# classes.
+def claimShowClass node
+	let cls = node.##claimClass
+	return if cls === undefined
+	node.##claimClass = undefined
+	node.flags$ext = cls or '' if node.$flags
+	cls === null ? node.removeAttribute('class') : node.setAttribute('class',cls)
+	return
+
+# Calls `fn` for the waiting unit `wait` in claim mode: the view root takes
+# the server element of the unit. Returns the view root. When the view root is
+# another node (the view changed its root tag), the call site places it in the
+# next render of its parent.
+def claimRunUnit wait, fn
+	claimUnitDone(wait)
+	let node = wait.node
+	let outer = claim.depth == 0
+	# a run that starts outside `claimDeferred` (its call site renders again)
+	# has a new time budget and replaces the setters itself
+	claim.slice = global.performance.now! if outer and !claim.running
+	claimPatch! if outer
+	let mark = claim.holders.length
+	let done = no
+	let res
+	# a later `showClass` must not write the server class over the classes of the run
+	node.##claimClass = undefined
+	claim.unitAt = new ElementAt(node,yes)
+	claim.unitPlace = wait.ctx._
+	claim.depth++
+	renderContext.context = wait.ctx
+	try
+		res = fn!
+		done = yes
+	finally
+		claim.depth--
+		claim.unitAt = claim.unitPlace = null
+		# a view that made no tag did not take the context: in a task run, no
+		# call site clears it
+		renderContext.context = null if renderContext.context == wait.ctx
+		claimAbandon(mark) unless done
+		if outer
+			try
+				claimFinish!
+			finally
+				claimUnpatch! unless claim.running
+	claimNote('unit',node,describeNode(res),node) if res != node
+	return res
+
+# Marks the waiting unit `wait` as done: its call site renders as usual.
+def claimUnitDone wait
+	wait.done = yes
+	wait.ctx.#unitWait = null
+	claim.waiting--
+	return
+
+# Runs the waiting unit `wait` in its task. A unit whose server element is not
+# in the page any more does not run.
+def claimUnitTask wait
+	return if wait.done
+	unless wait.node.isConnected
+		claimUnitDone(wait)
+		return
+	try
+		# the parent renders again to place the other view root
+		commit! if claimRunUnit(wait,wait.fn) != wait.node
+	catch e
+		# the server nodes of the unit stay; the next entries go on
+		global.reportError ? global.reportError(e) : global.setTimeout(do throw e)
+	return
+
 ###
 Adopts the server element `el` of a component: its first render takes the
 server nodes instead of making new nodes. Later renders work as usual.
@@ -838,11 +1161,13 @@ export def adopt el, o = {}
 	let start = {claimed: claim.claimed, created: claim.created, repaired: claim.repaired, report: claim.report.length}
 
 	unless el.__F & $EL_INITED$
-		el.##claimAt = el.firstChild
+		openCursor(el)
 		el.#__init__!
 		el.##inited!
-	el.classList.remove('_ssr_')
-	el.flags$ext = el.className
+	# The root gets the class of a new root, which has no classes from a call
+	# site. Its render then adds its classes, as in a client render.
+	el.flag$('')
+	el.removeAttribute('class') unless el.className.trim!
 	Object.assign(el,o.props) if o.props
 	el.__F |= $EL_SCHEDULE$ unless o.schedule === no
 	claim.mounts.push(el)
@@ -866,7 +1191,8 @@ export def adopt el, o = {}
 claim.holders = []
 # components to mount when the adoption ends, in claim order
 claim.mounts = []
-# adopted components whose first render waits for a later task
+# adopted components whose first render waits for a later task, and units
+# that wait (`UnitWait`), in claim order
 claim.deferred = []
 # time budget of one task, in milliseconds (Infinity: no deferral)
 claim.budget = Infinity
@@ -891,17 +1217,26 @@ claim.repaired = 0
 claim.markers = null
 # form controls that the visitor changed before the claim
 claim.inputs = []
-# the place of the reference element that the next creation call makes (see
-# `claimReference`)
+# the place that `claimReference` gives to the getter of a reference element
+# (see `claimReferencePlace`)
 claim.refPlace = null
+# the number of server elements that a getter took before the place of the
+# reference
+claim.early = 0
+# during the run of a unit that waited: the cursor for its view root, and the
+# place of its call site (see `claimHolderFor`)
+claim.unitAt = null
+claim.unitPlace = null
 
 claim.insert = claimInsert
 claim.before = claimBefore
 claim.place = claimPlaceUnder
 claim.text = claimText
+claim.source = claimSource
 claim.element = claimElement
 claim.component = claimComponent
 claim.reference = claimReference
+claim.referencePlace = claimReferencePlace
 claim.fragment = claimFragment
 claim.placeFragment = claimPlaceFragment
 claim.slot = claimSlot
@@ -909,6 +1244,7 @@ claim.endList = claimListEnd
 claim.endItem = claimItemEnd
 claim.commit = claimCommit
 claim.defer = claimDefer
+claim.unit = claimUnit
 
 let instance = global.imba ||= {}
 instance.adopt = adopt

@@ -11,7 +11,7 @@ import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
-import {hashString} from './hash'
+import {hashString,sourceHash} from './hash'
 import {nestingCheck,reportInvalidNesting} from './nesting'
 
 const manifest = {}
@@ -837,8 +837,9 @@ export class HTMLWriter
 	ids = 0
 	depth = 0
 	# The ` data-ssr` number of each component that has slot content, which
-	# SlotStart writes.
-	slotIds = null
+	# SlotStart writes, or references that its render reads before their
+	# place, which the reference elements write in `data-ssr-ref`.
+	adoptIds = null
 	# renderStream sets `deferred` to the components that render later. The
 	# writer stops at the first one (`stop`), and `frames` keeps the open
 	# nodes around it, innermost first, to go on from (see writeChildren).
@@ -1572,7 +1573,7 @@ class SlotStart < Comment
 
 	def #writeHTML out, parentName
 		let slot = #slot
-		let id = out.slotIds..get(slot.##up)
+		let id = out.adoptIds..get(slot.##up)
 		return unless id
 		let name = slot.#slotName
 		out.html += "<!--[{id}{name == '__' ? '' : '.' + name}-->"
@@ -1875,6 +1876,14 @@ export class Element < Node
 		#clearChildren!
 		#innerHTML = value === null ? '' : String(value)
 
+	# Sets the content to the HTML that `render(source)` returns. `id` names
+	# the render function and its options. When the page can be adopted, the
+	# page HTML gets the hash of `source` and `id` in `data-ssr-s`.
+	def renderHTML source, render, id = ''
+		innerHTML = render(source)
+		#htmlSource = sourceHash(source,id)
+		return yes
+
 	get innerHTML
 		# a component that renderStream deferred renders before its children are read
 		renderDeferred(self) if serverSlice.deferred..has(self)
@@ -1892,6 +1901,7 @@ export class Element < Node
 				options += node.#optionCount or 0
 		nodes.length = 0
 		#innerHTML = null if #innerHTML
+		#htmlSource = null if #htmlSource
 		optionsRemoved(self,options) if options
 
 	# The text of the descendants. The text of the HTML that innerHTML set is not in it.
@@ -2030,12 +2040,16 @@ export class Element < Node
 		let adoptId = 0
 		if adoptable
 			out.ids = 0 if out.depth == 0
-			if self.__slots
+			# the number of a component with slot content or with references
+			# that its render reads before their place
+			if #refsBeforePlace
+				adoptId = ++out.ids
+			elif self.__slots
 				for own name,slot of self.__slots
 					if slot and slot.parentNode
 						adoptId = ++out.ids
-						(out.slotIds ||= new Map).set(self,adoptId)
 						break
+			(out.adoptIds ||= new Map).set(self,adoptId) if adoptId
 
 		if nativeType
 			out.html += "<{nativeType} is='{typ}'"
@@ -2049,8 +2063,15 @@ export class Element < Node
 		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + adoptId + '"' if adoptId
-			if #innerHTML
-				# `imba.adopt` keeps this content when the browser sets a value with the same hash
+			# a reference element that the render of its owner reads before its place
+			let ownerId = #refOwner ? out.adoptIds..get(#refOwner) : 0
+			out.html += ' data-ssr-ref="' + ownerId + '"' if ownerId
+			# `imba.adopt` keeps this content when the browser sets content with
+			# the same hash of its source (`renderHTML`) or of its HTML
+			if #htmlSource
+				hash = #htmlSource
+				out.html += ' data-ssr-s="' + hash + '"'
+			elif #innerHTML
 				hash = hashString(String(#innerHTML))
 				out.html += ' data-ssr-h="' + hash + '"'
 
@@ -2729,9 +2750,24 @@ interfaceClass('SVGElement')
 # `up` as its parent in the render tree. `place` is the node that a detached
 # element is placed under.
 export def getReference owner, name, up, place
+	let before = owner.hasOwnProperty(name)
 	let el = owner[name]
+	if before and el.##up === undefined
+		# The render read the reference before its first place. An adoptable
+		# write marks the element with the number of `owner`, so that the
+		# browser can take the server element at that read. In a later render,
+		# the element has its parent from the earlier place.
+		el.#refOwner = owner
+		owner.#refsBeforePlace = yes
 	el.##up = up
 	return el
+
+export def getReferencePlace owner, name
+	null
+
+# Calls `fn`, which renders a view and returns its root, and returns that root.
+export def unit fn
+	fn!
 
 export def createElement name, parent, flags, text
 	# struggling with this thing here

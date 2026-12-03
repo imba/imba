@@ -1,4 +1,5 @@
 # imba$stdlib=1
+import {claim} from './claim-state'
 
 export const renderContext = {
 	context: null
@@ -71,9 +72,15 @@ export class RenderContext < Map
 			if typeof text == 'number'
 				text = String(text)
 			if typeof text == 'string'
-				let node = self.text ||= renderContext.createTextNode(text)
+				# during an adoption, the server node at the place of the call site
+				let node = self.text ||= (claim.depth and claim.place(self._,text)) or renderContext.createTextNode(text)
 				if text != node.textContent
-					node.textContent = text
+					if node.nodeType == 3
+						node.textContent = text
+					elif text
+						# the separator that the server writes for an empty
+						# text: the call site puts the new node in its place
+						node = self.text = renderContext.createTextNode(text)
 				return node
 
 		return self.get(value)
