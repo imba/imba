@@ -520,6 +520,13 @@ export def getReference owner, name, up, place
 	el.##up = up
 	return el
 
+# Returns the place for the creation call in the getter of the reference
+# `name` of `owner`, or null. During an adoption, this place gives the server
+# element of the reference, also when the render reads the reference before
+# its place.
+export def getReferencePlace owner, name
+	claim.depth ? claim.referencePlace(owner,name) : null
+
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
 export def createElement name, parent, flags, text, place

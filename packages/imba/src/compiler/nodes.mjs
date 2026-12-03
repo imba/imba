@@ -18220,7 +18220,17 @@ class Tag extends TagLike {
       // TODO need to ensure that the name is resolved outside of render
       // what if it is on root?
       let par = params[1];
+      let refName = helpers.toValidIdentifier(this.option("reference").c());
       params[1] = "null";
+      // The getter of the reference makes the element, and the runtime gives
+      // the place of the creation call. During an adoption of server HTML,
+      // that place gives the server element of the reference, also when the
+      // render reads the reference before its place.
+      if (!STACK.tsc()) {
+        while (params.length < 4) params.push("null");
+        params[4] =
+          "" + this.runtime().getReferencePlace + "(this,'" + refName + "')";
+      }
       ctor = M("" + this.create_() + "(" + params.join(",") + ")", tagType);
       this.set({ ctor: ctor });
       // ctor = OP('=',OP('.',scope__.context,option(:reference)),LIT(ctor)).c()
@@ -18233,7 +18243,7 @@ class Tag extends TagLike {
       if (place && !STACK.tsc()) {
         let args = [
           this.scope__().context().c(),
-          "'" + helpers.toValidIdentifier(this.option("reference").c()) + "'",
+          "'" + refName + "'",
           par,
         ];
         if (par == "null") args.push(place);
@@ -18266,7 +18276,7 @@ class Tag extends TagLike {
 
       if (decl && !STACK.tsc()) {
         let head = decl._head || (decl._head = []);
-        let ref = helpers.toValidIdentifier(this.option("reference").c());
+        let ref = refName;
         let gen = this.option("ctor");
         // let sym = STACK.getSymbol
         // let body = "return this[{sym}] || (this[{sym}] = {gen})"

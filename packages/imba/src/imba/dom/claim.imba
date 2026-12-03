@@ -75,13 +75,6 @@ def claimSettle holder, node
 		frag.#claimEndPending = no
 	return
 
-# The place that `getReference` gives to the getter of a reference element,
-# for a creation call without a parent or a place. Only one call takes it.
-def claimRefPlace
-	let place = claim.refPlace
-	claim.refPlace = null
-	return place
-
 # Whether the class strings `a` and `b` have the same class names, in any
 # order and number. `_ssr_` does not count.
 def sameClasses a, b
@@ -106,6 +99,9 @@ def claimHolderFor node
 def claimElementAt holder, name, isName
 	let at = claimCursor(holder)
 	if at and at.nodeType == 1 and at.localName == name
+		# only its getter takes the server element of a reference that the
+		# render reads before its place (see claimReferencePlace)
+		return null if claim.early and at.##claimEarly and at.##claimEarly != holder
 		if !isName or at.getAttribute('is') == isName
 			holder.##claimAt = at.nextSibling
 			claim.claimed++
@@ -394,6 +390,7 @@ def claimFinish
 			global.setTimeout(claimDeferred,0)
 	else
 		claim.markers = null
+		claim.early = 0
 	return
 
 # Whether the current task has used its time budget.
@@ -432,6 +429,7 @@ def claimDeferred
 			h.##claimAt = undefined
 		claim.holders = []
 		claim.markers = null
+		claim.early = 0
 		claim.scheduled = no
 	finally
 		claim.running = no
@@ -640,7 +638,7 @@ def claimClasses el, flags, svg
 # element at the cursor, or a new element. `svg`: an SVG element.
 def claimElement name, parent, flags, text, place, svg
 	let make = svg ? claimDOM.svg : claimDOM.element
-	let holder = claimHolderFor(parent or place or claimRefPlace!)
+	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
 	let el = claimElementAt(holder,name)
 	if el
@@ -689,7 +687,11 @@ def claimComponentAt holder, name, parent, flags, text
 		# setup only when the component has one, so hide it until the end.
 		Object.defineProperty(el,'setup',value: null, configurable: yes, writable: yes)
 		claim.islands.push(el)
-	claim.mounts.push(el)
+	if holder isa ReferenceAt
+		# a reference that the render reads before its place mounts at its place
+		holder.mount = yes
+	else
+		claim.mounts.push(el)
 
 	if text !== null
 		el.#getSlot('__').text$(text)
@@ -709,7 +711,7 @@ def claimComponentAt holder, name, parent, flags, text
 # server element at the cursor, or a new component.
 def claimComponent name, parent, flags, text, place
 	let make = claimDOM.component
-	let holder = claimHolderFor(parent or place or claimRefPlace!)
+	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
 	let el = claimComponentAt(holder,name,parent,flags,text)
 	return el if el
@@ -718,13 +720,78 @@ def claimComponent name, parent, flags, text, place
 	return el
 
 # Returns the reference element `name` (`<div$name>`) of `owner`. Its getter
-# takes the server element under `place`.
+# takes the server element under `place`. When the render read the reference
+# before this place, the getter took its server element then: here the
+# cursor moves after that element, and a component goes in the mount list.
 def claimReference owner, name, place
+	let before = owner.hasOwnProperty(name)
+	let el
 	claim.refPlace = place
 	try
-		return owner[name]
+		el = owner[name]
 	finally
 		claim.refPlace = null
+	if before
+		let node = el.##claimRef or el
+		claimSkipTo(claimHolderFor(place),node)
+		let at = node.##claimEarly
+		if at
+			node.##claimEarly = null
+			claim.early--
+			claim.mounts.push(el) if at.mount
+	return el
+
+# The cursor of the server element of a reference that the render reads
+# before its place. A creation call under it takes that element.
+class ReferenceAt
+	# yes when the component of the reference took the element
+	mount = no
+
+	def constructor el
+		##claimAt = el
+		#claimParent = el.parentNode
+
+	get #claimHolder
+		self
+
+# The place for the creation call in the getter of the reference `name` of
+# `owner`: the place that `claimReference` gives, or, when the render reads
+# the reference before its place, the server element of the reference. The
+# server marks that element with the `data-ssr` number of `owner` in
+# `data-ssr-ref`.
+def claimReferencePlace owner, name
+	let place = claim.refPlace
+	if place
+		claim.refPlace = null
+		return place
+	return null if owner.##claimAt === undefined
+	let id = owner.getAttribute('data-ssr')
+	return null unless id
+	for el in owner.querySelectorAll("[data-ssr-ref=\"{id}\"]")
+		if el.classList.contains(name)
+			el.removeAttribute('data-ssr-ref')
+			let at = new ReferenceAt(el)
+			el.##claimEarly = at
+			claim.early++
+			return at
+	return null
+
+# Moves the cursor of `holder` after the server node `node`, which a creation
+# call took before the render came to its place. The server nodes from the
+# cursor up to `node` are removed. When `node` is not at or after the cursor,
+# the cursor stays.
+def claimSkipTo holder, node
+	return unless holder and node
+	let par = claimParentOf(holder)
+	return unless par and node.parentNode == par
+	let at = claimCursor(holder)
+	let n = at
+	while n and n != node
+		n = n.nextSibling
+	return unless n
+	claimRemoveRange(holder,at,node) if at != node
+	holder.##claimAt = node.nextSibling
+	return
 
 # Places `item` as the next child of `node`. Returns null when `node` is not
 # under adoption.
@@ -891,9 +958,12 @@ claim.repaired = 0
 claim.markers = null
 # form controls that the visitor changed before the claim
 claim.inputs = []
-# the place of the reference element that the next creation call makes (see
-# `claimReference`)
+# the place that `claimReference` gives to the getter of a reference element
+# (see `claimReferencePlace`)
 claim.refPlace = null
+# the number of server elements that a getter took before the place of the
+# reference
+claim.early = 0
 
 claim.insert = claimInsert
 claim.before = claimBefore
@@ -902,6 +972,7 @@ claim.text = claimText
 claim.element = claimElement
 claim.component = claimComponent
 claim.reference = claimReference
+claim.referencePlace = claimReferencePlace
 claim.fragment = claimFragment
 claim.placeFragment = claimPlaceFragment
 claim.slot = claimSlot
