@@ -4,6 +4,7 @@ import {classNames} from './flags'
 import {claim,claimDOM} from './claim-state'
 import {renderContext} from './context'
 import {commit} from '../scheduler'
+import {later} from '../turn.mjs'
 
 # The claim functions of `adopt`, which `import 'imba/adopt'` loads: the first
 # browser render of an adopted component takes the server nodes instead of
@@ -794,7 +795,7 @@ def claimFinish
 	if claim.deferred.length
 		unless claim.scheduled
 			claim.scheduled = yes
-			global.setTimeout(claimDeferred,0)
+			later(claimDeferred)
 	else
 		claim.markers = null
 		claim.early = 0
@@ -834,7 +835,7 @@ def claimDeferred
 			if claim.deferred.length and claimOverBudget!
 				claimEndClasses(0,null,yes)
 				claimMount! if claim.mounts.length
-				global.setTimeout(claimDeferred,0)
+				later(claimDeferred)
 				return
 		# a component whose commit did not render mounts now
 		claimEndClasses(0,null,yes)
