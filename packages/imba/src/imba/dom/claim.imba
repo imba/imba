@@ -189,10 +189,32 @@ def claimMissed holder, node, want
 	claimNote('element',holder,want,at)
 	return node
 
+# Marks the server element `el`, which a creation call without a parent took
+# under `holder`. A render places such an element later, for example a tag
+# that a method returns.
+def claimPend holder, el
+	el.##claimUnplaced = yes
+	(holder.##claimPending ||= []).push(el)
+	return
+
+# Removes the server elements that creation calls without a parent took under
+# `holder` and that no render placed. A client render does not put such an
+# element in the page.
+def claimDropPending holder
+	for el in holder.##claimPending
+		continue unless el.##claimUnplaced
+		el.##claimUnplaced = no
+		continue unless el.parentNode
+		claimNote('extra',holder,'nothing',el)
+		el.parentNode.removeChild(el)
+	holder.##claimPending = undefined
+	return
+
 # Inserts `node` into `parent` during an adoption render, and returns yes
 # when that is done: a server node is already in place, and a node from
 # `claimMissed` replaces its server node.
 def claimInsert node, parent
+	node.##claimUnplaced = no if node.##claimUnplaced
 	return yes if node.parentNode == parent
 	let ref = node.##claimRef
 	if ref !== undefined
@@ -284,6 +306,7 @@ def claimPlace holder, item
 			claimReplace(holder,t,at,'text')
 		return t
 
+	item.##claimUnplaced = no if item.##claimUnplaced
 	if item.parentNode and item.parentNode == par
 		# claimed: already in place
 		return item
@@ -335,7 +358,8 @@ def claimMarker key, receiver
 		return n if n.data.charCodeAt(0) == 91 and n.data.slice(1) == key
 	return null
 
-# Removes the server nodes that no creation call took, and ends the cursors.
+# Removes the server nodes that no creation call took or that no render
+# placed, and ends the cursors.
 def sweep
 	let holders = claim.holders
 	claim.holders = []
@@ -349,6 +373,7 @@ def sweep
 			# inline fragments that end with their holder
 			claimSettle(h,h) if h.##claimEnds.length
 			h.##claimEnds = undefined
+		claimDropPending(h) if h.##claimPending
 		let at = claimCursor(h)
 		let par = claimParentOf(h)
 		# a slot ends at its end comment; the node that holds it sweeps the rest
@@ -366,6 +391,7 @@ def claimAbandon mark
 		let h = claim.holders[i++]
 		closeCursor(h)
 		h.##claimEnds = undefined
+		h.##claimPending = undefined
 	claim.holders.length = mark
 	return
 
@@ -728,6 +754,7 @@ def claimElement name, parent, flags, text, place, svg
 		claimChildren(el)
 		claimClasses(el,flags,svg,holder.#claimKeep)
 		claimText(el,text) if text !== null and text !== undefined and (!svg or text)
+		claimPend(holder,el) unless parent
 	else
 		el = make(name,null,flags,text)
 		claimMissed(holder,el,"<{name}>")
@@ -803,7 +830,9 @@ def claimComponent name, parent, flags, text, place
 	let holder = claimHolderFor(parent or place)
 	return make(name,parent,flags,text) unless holder
 	let el = claimComponentAt(holder,name,parent,flags,text)
-	return el if el
+	if el
+		claimPend(holder,el) unless parent
+		return el
 	el = make(name,parent,flags,text)
 	claimMissed(holder,el,"<{name.nodeName or name}>")
 	return el
