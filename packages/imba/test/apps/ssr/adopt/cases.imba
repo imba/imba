@@ -989,6 +989,249 @@ export def easeFaults r
 
 # ---------------------------------------------------------------------------
 
+# Texts next to elements in a branch. The code of a branch makes the elements
+# of the branch before it places the texts of the branch. The second branch
+# has a component and a tag that a method returns after a text.
+tag a-mixed-tag
+	def render
+		<self> <i> "tag {S.label}"
+
+tag a-mixed
+	def mark
+		<em.mark> "mark {S.label}"
+	def render
+		<self>
+			<summary.more>
+				if S.narrow
+					<div.pair>
+						<span.m> "more"
+						<span.l> "less"
+				else
+					"Show "
+					<span.m> "more"
+					<span.l> "less"
+					"..."
+			<p.by>
+				if S.label
+					"by "
+					<a-mixed-tag>
+					" with "
+					<(mark!)>
+					" and "
+					<b> S.label
+			<p.after> "after {S.label}"
+
+add 'mixed', 'a-mixed', (do {narrow: no, label: 'Ada'}), do
+	S.narrow = yes
+	S.label = 'Eve'
+
+# Lists in a branch, next to texts: a list after a text, a list alone, a
+# keyed list after a text, and an element, a text and an element. The code of
+# a branch makes the items of its lists before it places the texts.
+tag a-mixed-lists
+	def render
+		<self>
+			<p.l1>
+				if S.on
+					"Items: "
+					for item in S.items
+						<b> item
+					"end"
+			<p.l2>
+				if S.on
+					for item in S.items
+						<i> item
+			<ol.l3>
+				if S.on
+					"keys: "
+					for item in S.items
+						<li key=item> item
+					"."
+			<p.l4>
+				if S.on
+					<u> "u"
+					"text"
+					<s> "s"
+			<p.after> "after"
+
+add 'mixed-lists', 'a-mixed-lists', (do {on: yes, items: ['x','y']}), do
+	S.items = ['x','y','z']
+
+# Fragments, empty places and texts that methods return, in a branch after a
+# text: a fragment that a method returns, a method that returns null, an
+# inline fragment, a text that a method returns, and an `if` in the branch
+# that has no node before an element. Then a list of fragments that a method
+# returns, in order and in a branch. The update changes the texts that the
+# render contexts keep.
+tag a-mixed-parts
+	def frag
+		<>
+			"f "
+			<b.f> "x"
+	def pair x
+		<>
+			"p "
+			<b.p> x
+	def maybe
+		S.extra ? <u.maybe> "u" : null
+	def label
+		"label {S.name}"
+	def render
+		<self>
+			<p.f>
+				if S.on
+					"t "
+					<(frag!)>
+					<(maybe!)>
+					" end"
+			<p.i>
+				if S.on
+					"t "
+					<>
+						<b.i> "x"
+						"y"
+						<i.i> S.name
+			<p.r>
+				if S.on
+					"t "
+					<(label!)>
+					" e"
+			<p.n>
+				if S.on
+					"t"
+					if S.extra
+						<i.n> "i"
+					<u.n> "u"
+			<p.k>
+				for x in S.items
+					<(pair(x))>
+			<p.kb>
+				if S.on
+					"t "
+					for x in S.items
+						<(pair(x))>
+			<p.after> "after {S.name}"
+
+add 'mixed-parts', 'a-mixed-parts', (do {on: yes, extra: no, name: 'Ada', items: ['x','y']}), do
+	S.extra = yes
+	S.name = 'Eve'
+	S.items = ['x','y','z']
+
+# Nodes that a call site keeps, in a fragment that a method returns: a text
+# that a method returns, a text, and an empty `if`. The code places such a
+# fragment after it made the children, in a branch (`p.f`) and after a text
+# (`p.o`). The claim makes these nodes new, and each one takes the place of its
+# server node.
+tag a-mixed-new
+	def label
+		"label {S.name}"
+	def frag
+		<>
+			"f "
+			<(label!)>
+			<i.n> S.name
+			S.name
+			if S.extra
+				<i.x> "x"
+	def render
+		<self>
+			<p.f>
+				if S.on
+					"t "
+					<(frag!)>
+			<p.o>
+				"o "
+				<(frag!)>
+			<p.after> "after {S.name}"
+
+add 'mixed-new', 'a-mixed-new', (do {on: yes, extra: no, name: 'Ada'}), do
+	S.extra = yes
+	S.name = 'Eve'
+
+# An empty `if` before a tag that a method returns as null, in a branch. The
+# creation call of the tag comes first, and it takes the first empty comment
+# of the server, which is the place of the `if`.
+tag a-mixed-empty
+	def maybe
+		S.extra ? <u.maybe> "u" : null
+	def render
+		<self>
+			<p.e>
+				if S.on
+					"t "
+					if S.extra
+						<i.e> "i"
+					<(maybe!)>
+			<p.after> "after"
+
+add 'mixed-empty', 'a-mixed-empty', (do {on: yes, extra: no}), do
+	S.extra = yes
+
+# Tags that a method makes and that no render places in the adoption, before
+# elements in order. The creation call of such a tag takes the server element
+# of the next element with its tag name, so the claim makes that element
+# again. The update places the tags that the methods made.
+tag a-mixed-dropped
+	def m
+		let t = <b.x> "never {S.label}"
+		S.show ? t : null
+	def n
+		let t = <b.y> "never {S.label}"
+		S.show ? t : null
+	def render
+		<self>
+			<p.d>
+				<(m!)>
+				<b.x> "real {S.label}"
+			<p.e>
+				<(n!)>
+				<b.y> "real {S.label}"
+				<u> "u"
+			<p.after> "after"
+
+add 'mixed-dropped', 'a-mixed-dropped', (do {label: 'Ada', show: no}), do
+	S.label = 'Eve'
+	S.show = yes
+
+# Keyed lists in the slot of a component and in an element: fragment items
+# with a text and an element, fragments that a method returns, and fragment
+# items of a list in a branch after a text. A keyed list in order places each
+# item after its children; in a slot, the list has no parent node then.
+tag a-mixed-box
+	def render
+		<self> <slot>
+
+tag a-mixed-slot
+	def pair x
+		<>
+			<b.p> x
+			<i.p> "i"
+	def render
+		<self>
+			<a-mixed-box.k>
+				for x in S.items
+					<fragment key=x>
+						"x {x} "
+						<b.k> x
+			<a-mixed-box.m>
+				for x in S.items
+					<(pair(x))>
+			<a-mixed-box.b>
+				if S.on
+					"t "
+					for x in S.items
+						<fragment key=x> <b.b> x
+			<p.k>
+				for x in S.items
+					<fragment key=x>
+						"x {x} "
+						<b.k> x
+			<p.after> "after {S.name}"
+
+add 'mixed-slot', 'a-mixed-slot', (do {on: yes, name: 'Ada', items: ['x','y']}), do
+	S.name = 'Eve'
+	S.items = ['x','y','z']
+
 # An `if` branch with one element at the end of its parent, and an `if`
 # branch with one element before a text. In the faults, the server has an
 # empty comment in place of the element of the branch.
@@ -1008,6 +1251,111 @@ tag a-branch-end
 add 'branch-end', 'a-branch-end', (do {on: yes, name: 'Ada'}), do
 	S.name = 'Eve'
 
+# Loops whose body ends with a text or a value (`"{item} "`, `item`): each
+# item is a node, and the server writes `<!--|-->` between two texts. In an
+# `if` branch, and in a fragment that the code places later, the code places
+# the list after the other nodes of the branch.
+tag a-loop-text
+	def render
+		<self>
+			<p.order>
+				"a "
+				for item in S.items
+					"{item} "
+				"b"
+			<p.branch>
+				if S.on
+					"a "
+					for item in S.items
+						"{item} "
+			<p.alone>
+				if S.on
+					for item in S.items
+						"{item} "
+			<p.values>
+				<b> "n"
+				if S.on
+					<i> "i"
+					for item in S.vals
+						item
+					"end"
+			<p.frag>
+				if S.on
+					<>
+						"f "
+						for item in S.items
+							"{item}-"
+			<p.after> "after {S.name}"
+
+add 'loop-text', 'a-loop-text', (do {on: yes, name: 'Ada', items: ['x','y'], vals: [1,null,2]}), do
+	S.name = 'Eve'
+	S.items = ['x','y','z']
+	S.vals = [1,null,2,3]
+
+# A root whose call site gives it classes: a static class and an inline style.
+# The server and the browser make this root with `siteRoot` (`S.site`), as an
+# app makes its root with one function on both sides.
+tag a-root-site
+	def render
+		<self.rootcls .on=S.on>
+			<p .on=S.on> "site {S.label}"
+
+export def siteRoot
+	new <a-root-site.rootsite[c:blue]>
+
+add 'root-site', 'a-root-site', (do {label: 'Ada', on: yes, site: yes}), do
+	S.label = 'Eve'
+	S.on = no
+
+# A `details` that the visitor can open or close before the adoption. The open
+# state of `.mod` is a field of the component, and `toggled` takes the state
+# of the element. `.other` has no handler.
+tag a-details
+	expanded = no
+	def toggled e
+		expanded = e.target.open
+		S.toggles.push("{e.constructor.name} {e.target.open ? 'open' : 'closed'}")
+	def render
+		<self>
+			<details.mod open=expanded @toggle=toggled>
+				<summary> "Module {S.label}"
+				if expanded
+					<ul> <li> "row"
+				else
+					<a href="/l1"> "Lesson"
+			<details.other open=S.otherOpen>
+				<summary> "Other"
+				<p> "text"
+
+add 'details', 'a-details', (do {label: 'Ada', otherOpen: yes, toggles: []}), do
+	S.label = 'Eve'
+
+# A component whose `rendered` hook reads its class with `className`, as code
+# that does not use the flags of Imba. In a client render, the hook sees the
+# classes of the render.
+tag a-hook-class
+	def rendered
+		S.seen.push(String(className).split(/\s+/).filter(Boolean).sort!.join(' '))
+	def render
+		<self.hook .on=S.on>
+			<p .on=S.on> "hook {S.label}"
+
+add 'hook-class', 'a-hook-class', (do {label: 'Ada', on: yes, seen: []}), do
+	S.label = 'Eve'
+	S.on = no
+
+# A root whose first render in the browser fails with an error before its
+# template when `S.fail` is set.
+tag a-throw-root
+	def render
+		if S.fail
+			throw new Error('render failed')
+		<self.troot .on=S.on>
+			<p .on=S.on> "text {S.label}"
+
+add 'throw-root', 'a-throw-root', (do {label: 'Ada', on: yes}), do
+	S.label = 'Eve'
+
 # A component whose render adds a class with `classList` after its template,
 # as code that does not use the flags of Imba. Only the browser adds the
 # class, so in an adoption the change shows in the class of the page.
@@ -1024,7 +1372,7 @@ add 'direct-class', 'a-direct-class', (do {label: 'Ada'}), do
 
 # A new client render of the root of case `c`, not in the document.
 export def newRoot c
-	<{c.root}>
+	S.site ? siteRoot! : <{c.root}>
 
 # The server HTML of the root of case `name`, with the adoption marks.
 export def caseHTML name
@@ -1108,13 +1456,18 @@ export def runCase id, name
 			global.dispatchEvent(new CustomEvent('hit'))
 			res.hits = S.hits
 		let mountsAdopted = S.mounts.slice!
+		let seenAdopted = S.seen ? S.seen.slice! : null
 		# a new client render with the same state
 		setState(name)
-		imba.mount(newRoot(c),fresh)
+		let freshRoot = imba.mount(newRoot(c),fresh)
 		# the elements with `ease` of the client render enter when the render
 		# places them, and their enter ends in a promise callback
 		await frame! if name == 'eased'
 		res.mounts = {adopted: mountsAdopted, fresh: S.mounts.slice!}
+		res.seen = {adopted: seenAdopted, fresh: S.seen ? S.seen.slice! : null}
+		if name == 'root-site'
+			res.color = global.getComputedStyle(root).color
+			res.colorFresh = global.getComputedStyle(freshRoot).color
 		res.adopted = ser(app)
 		res.expected = ser(fresh)
 		res.copies = copies! if name == 'teleports'

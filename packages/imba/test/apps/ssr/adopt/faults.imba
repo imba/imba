@@ -71,6 +71,20 @@ const FAULTS = [
 	# the cursor
 	['text', 'other-tag-before-same-tag', ['element'], ['<p class="one">Hello <!--|-->Ada</p>', '<div class="one">Hello <!--|-->Ada</div>'], {only: yes}]
 	['components', 'extra-between', ['extra'], [new RegExp('(<a-leaf class="_ssr_ [^"]*big"><span>London</span></a-leaf>)'), '<hr>$1'], {created: 0, removed: 1, only: yes}]
+	# the server has another element in place of the first element of a branch,
+	# after a text: the claim makes that element, and it takes the place of the
+	# server element
+	['mixed', 'other-branch-element', ['element'], ['<span class="m">more</span>', '<em class="m">more</em>'], {created: 1, removed: 2, only: yes}]
+	# the server has an empty comment in place of the first element of a
+	# branch, and the next element of the branch has the same tag name: the
+	# claim makes the first element, and it takes the place of the comment
+	['mixed', 'null-for-branch-element', ['element'], ['<span class="m">more</span>', '<!---->'], {created: 1, removed: 1, only: yes}]
+	# the server has an element after the place of a tag that no render
+	# places: the claim removes both
+	['mixed-dropped', 'extra-after-dropped', ['text','element','text','element','extra','extra','extra'], ['<b class="x">real <!--|-->Ada</b></p>', '<b class="x">real <!--|-->Ada</b><i>extra</i></p>'], {created: 6, removed: 10, only: yes}]
+	# the server has another text in a list of a branch: the adoption repairs
+	# that text and keeps the other server nodes
+	['loop-text', 'other-item-text', ['text'], ['<p class="branch">a <!--|-->x ', '<p class="branch">a <!--|-->q '], {created: 10, removed: 0, only: yes}]
 	# the server has an empty comment in place of the element of a branch at
 	# the end of its parent: the claim makes the element, and it takes the
 	# place of the comment
@@ -145,6 +159,10 @@ for [name,fault,kinds,change,options] in FAULTS
 		test "the page equals a client render after an update" do
 			let r = await result(id,name)
 			eq difference(r.adoptedAfter,r.expectedAfter), null
+
+		test "a kept element gets a class write only when its class names change" do
+			let r = await result(id,name)
+			eq r.classWrites.examples, []
 
 		test "the run has no error" do
 			let r = await result(id,name)
