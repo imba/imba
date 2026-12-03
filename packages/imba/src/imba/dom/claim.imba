@@ -11,6 +11,11 @@ import {commit} from '../scheduler'
 # A node under adoption has `##claimAt`: the next server child that a
 # creation call under it takes, or `null` after the last child. A node that
 # is not under adoption has no `##claimAt` (`undefined`).
+# An element under adoption has `##claimLast`: its last server child. The
+# `##claimLast` of a slot under adoption is the last server child of the
+# element that holds the slot. The claim takes and removes only the nodes up
+# to that child, so a node that code appends during the adoption (for
+# example in `rendered`) stays.
 # A node that a creation call made because the server node did not fit has
 # `##claimRef`: the server node that was at the cursor. The new node replaces
 # that server node when it is inserted.
@@ -56,6 +61,23 @@ def claimParentOf holder
 # The cursor of `holder`.
 def claimCursor holder
 	holder.##claimAt
+
+# The server node after `node` at the cursor of `holder`, or null after the
+# last server child (`##claimLast` of the holder).
+def claimAfter holder, node
+	node == holder.##claimLast ? null : node.nextSibling
+
+# Starts the cursor of the element `el` at its first server child.
+def openCursor el
+	el.##claimAt = el.firstChild
+	el.##claimLast = el.lastChild
+	return
+
+# Ends the cursor of `holder`.
+def closeCursor holder
+	holder.##claimAt = undefined
+	holder.##claimLast = undefined
+	return
 
 # Whether `node` is the fragment `frag` or is inside it (through the fragments
 # and lists that own `node`, up to the first element).
@@ -112,14 +134,14 @@ def claimElementAt holder, name, isName
 		# render reads before its place (see claimReferencePlace)
 		return null if claim.early and at.##claimEarly and at.##claimEarly != holder
 		if !isName or at.getAttribute('is') == isName
-			holder.##claimAt = at.nextSibling
+			holder.##claimAt = claimAfter(holder,at)
 			claim.claimed++
 			return at
 	return null
 
 # Starts the adoption of the children of a claimed element.
 def claimChildren el
-	el.##claimAt = el.firstChild
+	openCursor(el)
 	claim.holders.push(el)
 	if claim.dev
 		let attrs = {}
@@ -134,7 +156,7 @@ def claimChildren el
 def claimMissed holder, node, want
 	let at = claimCursor(holder)
 	node.##claimRef = at
-	holder.##claimAt = at.nextSibling if at
+	holder.##claimAt = claimAfter(holder,at) if at
 	claim.created++
 	claimNote('element',holder,want,at)
 	return node
@@ -175,10 +197,10 @@ def claimEndComment holder, data
 	let at = claimCursor(holder)
 	let n = at
 	while n and !(n.nodeType == 8 and n.data == data)
-		n = n.nextSibling
+		n = claimAfter(holder,n)
 	if n
 		claimRemoveRange(holder,at,n) if at != n
-		holder.##claimAt = n.nextSibling
+		holder.##claimAt = claimAfter(holder,n)
 		claim.claimed++
 		return n
 	let c = global.document.createComment(data)
@@ -198,7 +220,7 @@ def claimPlace holder, item
 
 	if type === 'undefined' or item === null
 		if at and at.nodeType == 8 and at.data == ''
-			holder.##claimAt = at.nextSibling
+			holder.##claimAt = claimAfter(holder,at)
 			claim.claimed++
 			return at
 		let c = global.document.createComment('')
@@ -212,13 +234,13 @@ def claimPlace holder, item
 		if at and at.nodeType == 8 and at.data == '|'
 			# A separator or an empty text on the server
 			if txt === ''
-				holder.##claimAt = at.nextSibling
+				holder.##claimAt = claimAfter(holder,at)
 				claim.claimed++
 				return at
 			sep = yes
-			at = holder.##claimAt = at.nextSibling
+			at = holder.##claimAt = claimAfter(holder,at)
 		if at and at.nodeType == 3
-			holder.##claimAt = at.nextSibling
+			holder.##claimAt = claimAfter(holder,at)
 			claim.claimed++
 			if at.data !== txt
 				claimNote('text',holder,txt,at)
@@ -255,7 +277,7 @@ def claimReplace holder, node, old, kind
 	let at = claimCursor(holder)
 	claimNote(kind,holder,describeNode(node),old or at)
 	if old and par and old.parentNode == par
-		holder.##claimAt = old.nextSibling if old == at
+		holder.##claimAt = claimAfter(holder,old) if old == at
 		par.replaceChild(node,old)
 		return node
 	par.insertBefore(node,at and at.parentNode == par ? at : null) if par
@@ -303,8 +325,9 @@ def sweep
 		let par = claimParentOf(h)
 		# a slot ends at its end comment; the node that holds it sweeps the rest
 		if at and par and at.parentNode == par and !h.#isSlot
-			claimRemoveRange(h,at,null)
-		h.##claimAt = undefined
+			let last = h.##claimLast
+			claimRemoveRange(h,at,last and last.parentNode == par ? last.nextSibling : null)
+		closeCursor(h)
 	return
 
 # Ends the cursors of the nodes from index `mark` of the holders, when the
@@ -313,17 +336,17 @@ def claimAbandon mark
 	let i = mark
 	while i < claim.holders.length
 		let h = claim.holders[i++]
-		h.##claimAt = undefined
+		closeCursor(h)
 		h.##claimEnds = undefined
 	claim.holders.length = mark
 	return
 
 # Ends the claim of a waiting component that is not in the page any more.
 def claimRelease comp
-	comp.##claimAt = undefined
+	closeCursor(comp)
 	claim.holders = claim.holders.filter do(h)
 		return yes unless h.##up == comp
-		h.##claimAt = undefined
+		closeCursor(h)
 		return no
 	return
 
@@ -438,7 +461,7 @@ def claimDeferred
 		claimMount! if claim.mounts.length
 		# nothing waits: the slots of components that did not render end here
 		for h in claim.holders
-			h.##claimAt = undefined
+			closeCursor(h)
 		claim.holders = []
 		claim.markers = null
 		claim.early = 0
@@ -698,7 +721,7 @@ def claimComponentAt holder, name, parent, flags, text
 
 	el.##parent = parent
 	unless el.__F & $EL_INITED$
-		el.##claimAt = el.firstChild
+		openCursor(el)
 		# a component goes in the holders when its first render starts
 		# (`claimCommit`); an element with a plain tag name (`<{'div'}>`)
 		# does not render
@@ -814,10 +837,10 @@ def claimSkipTo holder, node
 	let at = claimCursor(holder)
 	let n = at
 	while n and n != node
-		n = n.nextSibling
+		n = claimAfter(holder,n)
 	return unless n
 	claimRemoveRange(holder,at,node) if at != node
-	holder.##claimAt = node.nextSibling
+	holder.##claimAt = claimAfter(holder,node)
 	return
 
 # Places `item` as the next child of `node`. Returns null when `node` is not
@@ -851,7 +874,7 @@ def claimPlaceFragment frag, holder
 			let at = claimCursor(holder)
 			if at != start and at and at.parentNode == par
 				claimRemoveRange(holder,at,start)
-			holder.##claimAt = frag.#end.nextSibling
+			holder.##claimAt = claimAfter(holder,frag.#end)
 	elif !frag.#isSlot and frag.#claimHolder
 		frag.#end = claimEndComment(claimHolderFor(frag),'slot')
 	else
@@ -871,8 +894,12 @@ def claimSlot el, slot, name
 	let id = el.getAttribute('data-ssr')
 	let marker = id and claimMarker((name == '__' ? id : "{id}.{name}"),el)
 	if marker
-		slot.##claimAt = marker.nextSibling
+		# the element of the marker is the component, or an element of its
+		# template that the claim did not reach yet
+		let par = marker.parentNode
+		slot.##claimLast = par.##claimLast !== undefined ? par.##claimLast : par.lastChild
 		slot.#claimStart = marker
+		slot.##claimAt = claimAfter(slot,marker)
 		claim.holders.push(slot)
 	return
 
@@ -932,7 +959,7 @@ def claimUnit fn
 	let node = holder and claimCursor(holder)
 	unless node isa global.HTMLElement and node.localName.indexOf('-') == -1 and !node.hasAttribute('is') and !node.##claimEarly
 		return fn!
-	holder.##claimAt = node.nextSibling
+	holder.##claimAt = claimAfter(holder,node)
 	wait = ctx.#unitWait = new UnitWait(fn,ctx,node)
 	claim.deferred.push(wait)
 	claim.waiting++
@@ -1053,7 +1080,7 @@ export def adopt el, o = {}
 	let start = {claimed: claim.claimed, created: claim.created, repaired: claim.repaired, report: claim.report.length}
 
 	unless el.__F & $EL_INITED$
-		el.##claimAt = el.firstChild
+		openCursor(el)
 		el.#__init__!
 		el.##inited!
 	el.classList.remove('_ssr_')
