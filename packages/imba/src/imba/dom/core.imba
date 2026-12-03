@@ -11,7 +11,7 @@ import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
-import {hashString} from './hash'
+import {hashString,sourceHash} from './hash'
 import {nestingCheck,reportInvalidNesting} from './nesting'
 
 const manifest = {}
@@ -1876,6 +1876,14 @@ export class Element < Node
 		#clearChildren!
 		#innerHTML = value === null ? '' : String(value)
 
+	# Sets the content to the HTML that `render(source)` returns. `id` names
+	# the render function and its options. When the page can be adopted, the
+	# page HTML gets the hash of `source` and `id` in `data-ssr-s`.
+	def renderHTML source, render, id = ''
+		innerHTML = render(source)
+		#htmlSource = sourceHash(source,id)
+		return yes
+
 	get innerHTML
 		# a component that renderStream deferred renders before its children are read
 		renderDeferred(self) if serverSlice.deferred..has(self)
@@ -1893,6 +1901,7 @@ export class Element < Node
 				options += node.#optionCount or 0
 		nodes.length = 0
 		#innerHTML = null if #innerHTML
+		#htmlSource = null if #htmlSource
 		optionsRemoved(self,options) if options
 
 	# The text of the descendants. The text of the HTML that innerHTML set is not in it.
@@ -2057,8 +2066,12 @@ export class Element < Node
 			# a reference element that the render of its owner reads before its place
 			let ownerId = #refOwner ? out.adoptIds..get(#refOwner) : 0
 			out.html += ' data-ssr-ref="' + ownerId + '"' if ownerId
-			if #innerHTML
-				# `imba.adopt` keeps this content when the browser sets a value with the same hash
+			# `imba.adopt` keeps this content when the browser sets content with
+			# the same hash of its source (`renderHTML`) or of its HTML
+			if #htmlSource
+				hash = #htmlSource
+				out.html += ' data-ssr-s="' + hash + '"'
+			elif #innerHTML
 				hash = hashString(String(#innerHTML))
 				out.html += ' data-ssr-h="' + hash + '"'
 

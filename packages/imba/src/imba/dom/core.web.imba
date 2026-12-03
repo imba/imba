@@ -374,6 +374,22 @@ extend class Element
 		self.textContent = item
 		this
 
+	###
+	Sets the content to the HTML that `render(source)` returns. `id` names
+	the render function and its options. The server and the browser must give
+	the same HTML for the same `source` and `id`.
+
+	The server writes the hash of `source` and `id` in the page HTML. When
+	`imba.adopt` adopts the element and the hash is the same, the server nodes
+	stay and `render` does not run. Returns no in that case, else yes. Change
+	the nodes in the content after this call, so that the change applies to
+	the server nodes too.
+	###
+	def renderHTML source, render, id = ''
+		return no if claim.depth and ##claimAt !== undefined and claim.source(self,source,id)
+		innerHTML = render(source)
+		return yes
+
 	def #beforeReconcile
 		this
 

@@ -1,5 +1,5 @@
 # imba$stdlib=1
-import {hashString} from './hash'
+import {hashString,sourceHash} from './hash'
 import {claim,claimDOM} from './claim-state'
 import {renderContext} from './context'
 import {commit} from '../scheduler'
@@ -378,6 +378,9 @@ def claimRelease comp
 		return no
 	return
 
+# The attributes that the server writes for the adoption only.
+const ADOPT_ATTRS = new Set(['data-ssr','data-ssr-h','data-ssr-s'])
+
 def devCheck
 	let list = claim.snapshots
 	claim.snapshots = []
@@ -387,14 +390,14 @@ def devCheck
 		for attr in el.attributes
 			let name = attr.name
 			seen[name] = yes
-			continue if name == 'data-ssr' or name == 'data-ssr-h'
+			continue if ADOPT_ATTRS.has(name)
 			let before = attrs[name]
 			continue if name == 'class' and sameClasses(before,attr.value)
 			if before !== attr.value
 				claim.repaired++
 				claim.report.push(kind: (name == 'class' ? 'class' : 'attribute'), want: "{name}={attr.value}", got: before === undefined ? 'nothing' : "{name}={before}", path: pathOf(el))
 		for own name,value of attrs
-			continue if seen[name] or name == 'data-ssr' or name == 'data-ssr-h'
+			continue if seen[name] or ADOPT_ATTRS.has(name)
 			continue if name == 'class' and sameClasses(value,'')
 			claim.repaired++
 			claim.report.push(kind: 'attribute', want: 'nothing', got: "{name}={value}", path: pathOf(el))
@@ -618,6 +621,18 @@ def keepHTML set
 				return
 			claimNote('html',this,"innerHTML={JSON.stringify(str.slice(0,24))}",this.firstChild)
 		set.call(this,value)
+
+# Whether the claimed element `el` keeps its server nodes for the content that
+# `renderHTML` sets from `source` with the render function that `id` names.
+# The server writes the hash of the source in `data-ssr-s`.
+def claimSource el, source, id
+	let hash = el.getAttribute('data-ssr-s')
+	return no if hash === null
+	el.removeAttribute('data-ssr-s')
+	return no if hash != sourceHash(source,id)
+	# the claim takes the nodes after the content
+	el.##claimAt = nodeAfterHTML(el,hash)
+	return yes
 
 # Replaces the setters of KEEP, INPUTS, `setAttribute`, `setAttributeNS` and
 # `innerHTML` while a claim runs.
@@ -1179,6 +1194,7 @@ claim.insert = claimInsert
 claim.before = claimBefore
 claim.place = claimPlaceUnder
 claim.text = claimText
+claim.source = claimSource
 claim.element = claimElement
 claim.component = claimComponent
 claim.reference = claimReference
