@@ -283,7 +283,7 @@ const HelperBody = /^(--e_b:.*;transition:|transform:translate(3d)?\(var\(--t_x\
 const SafePseudo = /^(::?(before|after)(?![\w-])|:(not|is|where|nth-child|nth-last-child|nth-of-type|nth-last-of-type)\(|:(root|hover|focus|active|disabled|checked|empty|first-child|last-child|only-child|first-of-type|last-of-type)(?![\w-]))/
 
 # The index after the escape, comment or string that starts at i, or i itself
-def skipToken text, i
+export def skipToken text, i
 	let chr = text[i]
 	if chr == '\\'
 		return i + 2
@@ -299,7 +299,7 @@ def skipToken text, i
 	return i
 
 # The index of the bracket that closes the one at i, or -1
-def closingIndex text, i, open, close
+export def closingIndex text, i, open, close
 	let depth = 0
 	let len = text.length
 	while i < len
@@ -314,7 +314,7 @@ def closingIndex text, i, open, close
 		i++
 	return -1
 
-def splitTopLevel text, separator
+export def splitTopLevel text, separator
 	let parts = []
 	let depth = 0
 	let from = 0
