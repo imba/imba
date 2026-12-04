@@ -823,6 +823,9 @@ const contextHandler =
 # The characters between two class names in a class attribute value.
 const CLASS_SEPARATORS = /[\t\n\f\r ]+/
 
+# The name of a custom property in var()
+const VAR_USE = /var\(\s*(--[^\s,)]+)/g
+
 # True for the character codes that the HTML standard reads as white space.
 const isHTMLSpace = do(code) code == 32 or code == 10 or code == 9 or code == 12 or code == 13
 
@@ -850,16 +853,19 @@ export class HTMLWriter
 	# element (see writtenSelection).
 	selections = null
 	# When the writer collects names (writeHTML, renderStream): the class names
-	# and the tag names with a dash that the HTML has, and the class attribute
-	# values that addNames has read. Else null.
+	# and the tag names with a dash that the HTML has, the custom properties
+	# that its style attributes use, and the class attribute values that
+	# addNames has read. Else null.
 	classes = null
 	tags = null
+	vars = null
 	classTexts = null
 
 	# Starts to collect the names of the elements that the writer writes.
 	def collect
 		classes = new Set
 		tags = new Set
+		vars = new Set
 		classTexts = new Set
 		self
 
@@ -872,9 +878,15 @@ export class HTMLWriter
 				classes.add(name)
 		return
 
-	# The collected names as {classes, tags}, two arrays of strings.
+	# Adds the custom properties that `style`, a style attribute value, uses in var().
+	def addVars style
+		for found of style.matchAll(VAR_USE)
+			vars.add(found[1])
+		return
+
+	# The collected names as {classes, tags, vars}, three arrays of strings.
 	get names
-		{classes: Array.from(classes), tags: Array.from(tags)}
+		{classes: Array.from(classes), tags: Array.from(tags), vars: Array.from(vars)}
 
 # The index of the first character at or after `i` that is not white space.
 const skipHTMLSpace = do(html,i)
@@ -892,8 +904,8 @@ const htmlNameEnd = do(html,i,equals)
 	return i
 
 # Adds the names of the elements of an HTML text to `out` (see
-# HTMLWriter#addNames). The text of an element that the browser reads as text,
-# such as a script, is not read.
+# HTMLWriter#addNames and HTMLWriter#addVars). The text of an element that the
+# browser reads as text, such as a script, is not read.
 def collectHTMLNames out, html
 	let len = html.length
 	let i = 0
@@ -938,7 +950,10 @@ def collectHTMLNames out, html
 					end++
 				value = html.slice(i,end)
 				i = end
-			cls = value if attr.length == 5 and attr.toLowerCase! == 'class'
+			if attr.length == 5
+				let name = attr.toLowerCase!
+				cls = value if name == 'class'
+				out.addVars(value) if name == 'style'
 		out.addNames(tag,cls)
 		if textOnlyElements[tag]
 			let close = new RegExp('</' + tag,'ig')
@@ -1590,8 +1605,9 @@ export def createSlotStart slot
 ###
 Gives the HTML of `node` and the names that the CSS rules of a page can need:
 {html, names}. For an element, the HTML is the text of `String(node)`.
-`names.classes` holds each class name of the HTML, and `names.tags` each tag
-name with a dash, one time each, in the order of their first use. The names
+`names.classes` holds each class name of the HTML, `names.tags` each tag name
+with a dash, and `names.vars` each custom property that a style attribute
+uses in var(), one time each, in the order of their first use. The names
 include the elements of the HTML that an `innerHTML` value sets. With
 `adoptable: yes`, the HTML also has the adoption marks, which `adopt` of
 `imba/adopt` reads in the browser. The `adoptable` option is experimental, as
@@ -2091,6 +2107,7 @@ export class Element < Node
 		if style
 			let rules = styleText(self)
 			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules or HAS_OWN.call(attrs,'style')
+		out.addVars(styleText(self)) if out.vars
 
 		out.html += '>'
 		return if voidElements[typ]
