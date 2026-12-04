@@ -1,5 +1,6 @@
-# Checks the class and tag names that the server HTML writer collects for the
-# page CSS (writeHTML and renderStream in src/imba/dom/core.imba).
+# Checks the class names, the tag names and the custom properties that the
+# server HTML writer collects for the page CSS (writeHTML and renderStream in
+# src/imba/dom/core.imba).
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
 import {writeHTML,renderStream} from '../../src/imba/dom/core'
@@ -33,6 +34,8 @@ tag names-page
 # HTML as a markdown renderer gives it, with a script and a comment
 const MARKUP = '<p class="md-p\tmd-wide"><names-tip class=tip>x</names-tip></p><script>let s = "<b class=\'in-script\'>"</script><!-- <i class="in-comment"> --><em class=\'last\'>y</em>'
 const SCRIPT = 'document.body.innerHTML = "<b class=in-script></b>"'
+# HTML with a style attribute, and var() in text and in a script
+const STYLED = '<p style="color:var(--md-ink)">var(--in-text)</p><script>let s = "<i style=\'color:var(--in-script)\'>"</script>'
 
 const quick = do Promise.resolve!
 
@@ -54,7 +57,15 @@ def main
 
 	await check "the innerHTML value of a script element adds no names" do
 		let page = writeHTML(<script innerHTML=SCRIPT>)
-		assert.deepEqual page.names, {classes: [], tags: []}
+		assert.deepEqual page.names, {classes: [], tags: [], vars: []}
+
+	await check "the names include each custom property that a style attribute uses in var(), also from an innerHTML value" do
+		let p = <p style="color: var(--ink)"> "var(--in-text)"
+		p.style.setProperty('border-color','var(--from-code)')
+		let el = <div style="margin: var( --gap , var(--gap-wide)); --set: 1px">
+			p
+			<section innerHTML=STYLED>
+		assert.deepEqual writeHTML(el).names.vars, ['--gap','--gap-wide','--ink','--from-code','--md-ink']
 
 	await check "renderStream gives the names of all its slices" do
 		let res = await renderStream((do <names-page>), (do yes), budget: 0, pause: quick)

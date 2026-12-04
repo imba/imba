@@ -35,9 +35,9 @@ class ImbaAsset
 	###
 	Gives the CSS text of the rules of this stylesheet that an HTML with
 	`names` can match, in the order of the stylesheet. `names` is
-	{classes, tags}, as writeHTML gives it. With `page: names2` it gives only
-	the rules that `names` and `names2` need together and that `names2` alone
-	does not need: the rules for a part that a page with the rules of
+	{classes, tags, vars}, as writeHTML gives it. With `page: names2` it gives
+	only the rules that `names` and `names2` need together and that `names2`
+	alone does not need: the rules for a part that a page with the rules of
 	`names2` gets later. The stylesheet of `<style src='*'>` has the rule
 	index that this needs.
 	###
