@@ -4,11 +4,9 @@ on:
   push:
     branches:
       - main
-      - ssr-main
   pull_request:
     branches:
       - main
-      - ssr-main
 
 jobs:
   build:
