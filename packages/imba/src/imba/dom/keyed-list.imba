@@ -1,5 +1,5 @@
 # imba$stdlib=1
-import {createComment} from './core'
+import {createComment,createTextNode,Comment,Text} from './core'
 import {Fragment} from './fragment'
 import {claim} from './claim-state'
 import {RenderContext} from './context'
@@ -19,9 +19,12 @@ class KeyedTagFragment < Fragment
 		array = childNodes
 		self.$ = new RenderContext(self,Symbol!)
 
-		if claim.depth and parent and parent.#claimHolder
-			# under adoption: #afterVisit takes the end comment after the items
+		if claim.depth and (!parent or parent.#claimAhead or parent.#claimHolder)
+			# under adoption: #afterVisit takes the end comment after the items.
+			# A list without a parent (in an `if` branch) or in a fragment that
+			# the code places later is placed later too (`#claimPlaceList`).
 			#claimFirst = yes
+			#claimAhead = !parent or !!parent.#claimAhead
 		elif !(f & $TAG_LAST_CHILD$)
 			#end = createComment('map')
 
@@ -41,8 +44,11 @@ class KeyedTagFragment < Fragment
 		unless #domFlags & $TAG_INITED$
 
 			self.array.push(item)
-			if #claimFirst and item.#claimPlaceIn and !item.#end
-				claim.endItem(self,item)
+			# under adoption, the list places a fragment item whose creation was
+			# an ahead call (a fragment that a method returns) now, unless the
+			# code places the list later (see `#claimPlaceList`)
+			if #claimFirst and !#claimAhead and item.#claimAhead
+				claim.place(self,item)
 			self.#appendChild(item)
 			return
 
@@ -74,6 +80,36 @@ class KeyedTagFragment < Fragment
 			if changed == -1
 				self.changes.delete(item)
 		return
+
+	# Places `item`, a value of the loop body that is not a tag, as the item
+	# `index` of the list, with the rules of `#placeChild`: `null` and
+	# `undefined` give an empty comment, a node stays as it is, and another
+	# value gives a text node. `cache` keeps the node of each index for one
+	# place in the loop body.
+	def #placeItem item, cache, index
+		let prev = cache.get(index)
+		let node = prev
+		if item != null and typeof item == 'object' and !item.#insertInto
+			item = String(item)
+
+		if claim.depth and prev === undefined and #claimHolder
+			# a list that the code places later takes its server nodes then
+			# (see `claimPlaceList`)
+			node = #claimAhead ? claim.aheadItem(item,cache,index) : claim.place(self,item)
+		elif item == null
+			node = createComment('') unless prev isa Comment
+		elif typeof item != 'object'
+			let text = String(item)
+			if prev isa Text
+				prev.textContent = text unless prev.textContent === text
+			else
+				node = createTextNode(text)
+		else
+			node = item
+
+		cache.set(index,node) unless node === prev
+		push(node,index)
+		return node
 
 	def insertChild item, index, prevIndex
 		let par = parentNode
@@ -134,13 +170,24 @@ class KeyedTagFragment < Fragment
 		parentNode = null
 
 	get #claimHolder
-		##parent..#claimHolder
+		(##parent or ##up)..#claimHolder
+
+	# Places the list at the cursor of `holder` during an adoption render.
+	def #claimPlaceList holder
+		claim.placeList(self,holder,self.array.length)
+		##parent = parentNode
+		return self
 
 	def #afterVisit index
 		unless #domFlags & $TAG_INITED$
 			#domFlags |= $TAG_INITED$
 			if #claimFirst
 				#claimFirst = no
+				if #claimAhead and #claimHolder
+					# the call that places the list places the items (`#claimPlaceList`)
+					#end = claim.aheadEnd(self,'map') unless #domFlags & $TAG_LAST_CHILD$
+					return
+				#claimAhead = no
 				if !claim.endList(self,self.array.length,'map') and !(#domFlags & $TAG_LAST_CHILD$)
 					#end = createComment('map')
 			# what if parent was not even set yet?

@@ -399,7 +399,7 @@ extend class Element
 	def on$touch(mods,context,handler,o)
 		handler.type = 'touch'
 		self.addEventListener('pointerdown',handler,{passive: false})
-		if helpers.navigator.ios? and global.parent != global
+		if $web$ and helpers.navigator.ios? and global.parent != global
 			if iosMoveIframeFix =? true
 				global.parent.postMessage('setupTouchFix')
 

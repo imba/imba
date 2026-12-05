@@ -144,8 +144,7 @@ export class Component < HTMLElement
 		#__hooks__.inited(self) if #__hooks__
 
 	def flag$ str
-
-		self.className = flags$ext = str
+		#class = flags$ext = str
 		return
 
 	###
@@ -314,8 +313,9 @@ export class Component < HTMLElement
 
 	def #afterVisit
 		# During an adoption, the first render of a component can wait for a later
-		# task. A suspended component renders at `unsuspend` and does not wait.
-		if claim.depth and ##claimAt !== undefined and !(__F & ($EL_RENDERED$ | $EL_SUSPENDED$)) and claim.defer(self)
+		# task, also when a render outside the adoption reaches the component. A
+		# suspended component renders at `unsuspend` and does not wait.
+		if (claim.depth or claim.waiting) and ##claimAt !== undefined and !(__F & ($EL_RENDERED$ | $EL_SUSPENDED$)) and claim.defer(self)
 			return
 		visit()
 		##visitContext = null if ##visitContext

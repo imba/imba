@@ -2,6 +2,7 @@
 
 import {get_document} from './core'
 import {Emitter} from '../utils'
+import {claim} from './claim-state'
 $node$ import {Element} from './core'
 
 const supports = {}
@@ -117,9 +118,14 @@ export class Easer < Emitter
 		if mode
 			#mode = mode
 		return self unless #enabled =? yes
-		# TODO support attach/detach deopt api
-		dom.#insertInto = #insertInto.bind(self)
-		dom.#removeFrom = #removeFrom.bind(self)
+		# A server render has no transition. It writes the state at the end
+		# of the transition, so on the server the element inserts and removes
+		# at once.
+		if $web$
+			# TODO support attach/detach deopt api
+			#insert = dom.#insertInto
+			dom.#insertInto = #insertInto.bind(self)
+			dom.#removeFrom = #removeFrom.bind(self)
 		flags.add('_ease_')
 
 	def disable
@@ -252,6 +258,21 @@ export class Easer < Emitter
 		map
 
 	def #insertInto parent, before
+		# The page shows the element of an adoption render already. The element
+		# takes its place as an element without `ease` does, and its enter ends
+		# at once: the hooks and events of the enter run, with no animation. An
+		# adoption can insert a node more than one time, and the enter runs at
+		# the first insert only.
+		if claim.depth
+			#insert.call(dom,parent,before)
+			if #adopted =? yes
+				#nodes = getAnimatedNodes!
+				dom..transition-in-init(self)
+				# the enter classes go off at once, so the page gets no class change
+				claim.holdClasses(#nodes) do
+					phase = 'enter'
+					phase = null
+			return dom
 
 		if #group and !#group.flushing?
 			#group.insert(parent,dom,before)

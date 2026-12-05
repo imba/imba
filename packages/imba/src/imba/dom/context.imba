@@ -1,10 +1,19 @@
 # imba$stdlib=1
+import {claim} from './claim-state'
 
 export const renderContext = {
 	context: null
 	document: null
 	createTextNode: do(text) global.document.createTextNode(text)
 }
+
+# The node for the text `text` that the call site of the render context `ctx`
+# gets during an adoption: the server text at its place. `ahead`: the call
+# site is in an `if` branch. In a branch, and in a list or a fragment that the
+# code places later, the call that places the node takes the server text.
+def claimRunText ctx, text, ahead
+	return claim.aheadText(ctx,text,yes) if ahead
+	ctx._..#claimAhead ? claim.aheadText(ctx,text,no) : claim.place(ctx._,text)
 
 class Renderer
 
@@ -56,7 +65,9 @@ export class RenderContext < Map
 				value = null
 		self
 
-	def run value, flags = 1
+	# `ahead`: the call site is in an `if` branch, whose code places the nodes
+	# after it made them.
+	def run value, flags = 1, ahead = no
 		self.value = value
 
 		if renderContext.context == self
@@ -71,9 +82,15 @@ export class RenderContext < Map
 			if typeof text == 'number'
 				text = String(text)
 			if typeof text == 'string'
-				let node = self.text ||= renderContext.createTextNode(text)
+				# during an adoption, the server node at the place of the call site
+				let node = self.text ||= (claim.depth and claimRunText(self,text,ahead)) or renderContext.createTextNode(text)
 				if text != node.textContent
-					node.textContent = text
+					if node.nodeType == 3
+						node.textContent = text
+					elif text
+						# the separator that the server writes for an empty
+						# text: the call site puts the new node in its place
+						node = self.text = renderContext.createTextNode(text)
 				return node
 
 		return self.get(value)

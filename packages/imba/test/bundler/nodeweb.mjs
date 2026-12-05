@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const imba = path.resolve(__dirname, '..', '..', 'bin', 'imba')
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'imba-nodeweb-')))
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }))
 
 const pkg = (name) => JSON.stringify({ name, version: '1.0.0', main: 'index.js' })
 
@@ -138,8 +139,6 @@ test('imba run stops with an error for an unknown platform', () => {
 	assert.notStrictEqual(res.status, 0, 'the run did not fail: ' + res.stdout)
 	assert.match(res.stdout + res.stderr, /unknown platform 'nodweb'/)
 })
-
-fs.rmSync(tmp, { recursive: true, force: true })
 
 if (failed) {
 	console.error(failed + ' test(s) failed')

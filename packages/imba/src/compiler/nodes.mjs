@@ -110,6 +110,7 @@ class InternalName {
 var TAG_NAMES = constants.TAG_NAMES;
 var TAG_GLOBAL_ATTRIBUTES = constants.TAG_GLOBAL_ATTRIBUTES;
 var domAttribute = constants.domAttribute;
+var dynamicDomAttribute = constants.dynamicDomAttribute;
 
 var TAG_TYPES = {};
 var TAG_ATTRS = {};
@@ -121,6 +122,26 @@ var IMBA_FIELD_REGISTRY_KEY_PREFIX = "_$INTERNAL$_imbaFieldRegistry";
 var IMBA_FIELD_TARGET_KEY_PREFIX = "_$INTERNAL$_imbaFieldTarget";
 
 var CONTEXT = {};
+
+// Global functions and methods that schedule work for a later task or
+// microtask (see Call.schedulingName)
+var SCHEDULING_GLOBALS = new Set([
+  "setTimeout",
+  "setInterval",
+  "setImmediate",
+  "requestAnimationFrame",
+  "requestIdleCallback",
+  "queueMicrotask",
+]);
+var SCHEDULING_METHODS = new Set([
+  "then",
+  "catch",
+  "finally",
+  "addEventListener",
+  "postTask",
+]);
+// The names of the global object
+var GLOBAL_OBJECTS = new Set(["window", "globalThis", "global", "self"]);
 
 var GLOBAL_INTERFACES = {
   Array: { interface: "ArrayConstructor" },
@@ -13112,7 +13133,52 @@ class Call extends Node {
       let bang = this.option("keyword");
       this._args.setEnds(bang, bang);
     }
+
+    // The bundler sets this option for the modules of a build with stages.
+    if (STACK.option("stages") && STACK.closure() == STACK.ROOT) {
+      let name = this.schedulingName();
+      if (name) {
+        this.warn(
+          `${name}() at the top level of a module schedules work. In a build with stages, the work can run before later modules run. Start it from the app entry.`,
+          { loc: this._callee },
+        );
+      }
+    }
     return this;
+  }
+
+  // The name of the function that this call uses to schedule work, such as
+  // setTimeout or then, or null.
+  schedulingName() {
+    // A name that is not a local variable
+    let global = function (node, names) {
+      if (!(node instanceof VarOrAccess)) {
+        return null;
+      }
+      let name = node._identifier.symbol();
+      let local = node._variable && !node._variable.isGlobal();
+      return !local && names.has(name) ? name : null;
+    };
+    let callee = this._callee;
+    // A dynamic import evaluates the modules that it loads in a later task. A
+    // module that awaits the import waits until those modules have run.
+    if (callee.isGlobal("import")) {
+      return this._asset || STACK.up(Await) ? null : "import";
+    }
+    if (callee instanceof Access && callee._right instanceof Identifier) {
+      let name = callee._right.symbol();
+      if (SCHEDULING_METHODS.has(name)) {
+        return name;
+      }
+      // At the top level, self is the global object
+      let left = callee._left;
+      let onGlobal =
+        left instanceof Self ||
+        left instanceof ScopeContext ||
+        global(left, GLOBAL_OBJECTS);
+      return SCHEDULING_GLOBALS.has(name) && onGlobal ? name : null;
+    }
+    return global(callee, SCHEDULING_GLOBALS);
   }
 
   addBlock(block) {
@@ -15438,24 +15504,29 @@ class TagAttr extends TagPart {
           ("" + op + (this._autovalue ? "true" : val))
         );
       } else if (dom) {
-        let name = "'" + dom.attr + "'";
-        // The helper calls a setter that a tag extension defines with the
-        // template name. The helper gets that name when it is not `name`.
-        let prop = toJSIdentifier(key);
-        let ext = prop == dom.attr ? "" : ",'" + prop + "'";
-        if (dom.type == "b" || dom.type == "h") {
-          val = this._autovalue ? "true" : val;
-          return "" + tref + ".attrBool$(" + name + "," + val + ext + ")";
-        } else if (dom.type == "k") {
-          val = this._autovalue ? "true" : val;
-          let words = "'" + dom.details[0] + "','" + dom.details[1] + "'";
-          return (
-            "" + tref + ".attrKeyword$(" + name + "," + val + "," + words + ext + ")"
-          );
-        } else {
-          val = this._autovalue ? "''" : val;
-          return "" + tref + ".attr$(" + name + "," + val + ext + ")";
-        }
+        return this.attributeJS(tref, dom, key, val);
+      }
+    } else if (
+      !this._ns &&
+      !this._asset &&
+      !this._chain.length &&
+      this._tag.hasDynamicTagName() &&
+      !this._tag.isSVG() &&
+      key != "value" &&
+      !/^(aria|data)-/.test(key)
+    ) {
+      // The element of a dynamic tag is known only when the code runs. The compiled
+      // code tests the DOM interfaces of the element, so that a name of the table
+      // sets the content attribute, as on a native element. `value` is a property,
+      // as a form control of a static tag writes `richValue`. propertyJS writes the
+      // aria- and data- names as attributes.
+      let dom = dynamicDomAttribute(key);
+      if (dom) {
+        return (
+          "(" + tref + ".implements$('" + dom.interfaces.join(" ") + "')?" +
+          this.attributeJS(tref, dom, key, val) + ":" +
+          this.propertyJS(tref, key, val, op) + ")"
+        );
       }
     }
 
@@ -15497,7 +15568,38 @@ class TagAttr extends TagPart {
       return (
         "" + tref + ".css$var(" + AST.cary(pars, { as: "js" }).join(",") + ")"
       );
-    } else if (
+    } else {
+      return this.propertyJS(tref, key, val, op);
+    }
+  }
+
+  // Returns the JS that sets the content attribute that `dom` (a result of
+  // domAttribute) gives. The helper calls a setter that a tag extension defines
+  // with the template name `key`. The helper gets that name when it is not the
+  // attribute name.
+  attributeJS(tref, dom, key, val) {
+    let name = "'" + dom.attr + "'";
+    let prop = toJSIdentifier(key);
+    let ext = prop == dom.attr ? "" : ",'" + prop + "'";
+    if (dom.type == "b" || dom.type == "h") {
+      val = this._autovalue ? "true" : val;
+      return "" + tref + ".attrBool$(" + name + "," + val + ext + ")";
+    } else if (dom.type == "k") {
+      val = this._autovalue ? "true" : val;
+      let words = "'" + dom.details[0] + "','" + dom.details[1] + "'";
+      return (
+        "" + tref + ".attrKeyword$(" + name + "," + val + "," + words + ext + ")"
+      );
+    } else {
+      val = this._autovalue ? "''" : val;
+      return "" + tref + ".attr$(" + name + "," + val + ext + ")";
+    }
+  }
+
+  // Returns the JS that writes the template attribute `key` as a property, or as
+  // an attribute for a name that is an attribute on each element.
+  propertyJS(tref, key, val, op) {
+    if (
       key.indexOf("aria-") == 0 ||
       (this._tag && this._tag.isSVG()) ||
       key == "for" ||
@@ -15905,7 +16007,14 @@ class TagHandler extends TagPart {
     super.visit(...arguments);
     STACK.use("events");
     // Replace with something better for debugging
-    if (this._name && CUSTOM_EVENTS[String(this._name)] && STACK.isWeb()) {
+    // A server render also gets the module of the event, so that the element
+    // gets the state that it has in the browser. On the server, the module
+    // sets up no listener of the browser.
+    if (
+      this._name &&
+      CUSTOM_EVENTS[String(this._name)] &&
+      (STACK.isWeb() || STACK.isNode())
+    ) {
       return STACK.use(CUSTOM_EVENTS[String(this._name)]);
     }
   }
@@ -16179,8 +16288,13 @@ class TagLike extends Node {
 
   isSVG() {
     return this._isSVG == null
-      ? (this._isSVG = this._parent ? this._parent.isSVG() : false)
+      ? (this._isSVG = this._parent ? this._parent.childrenAreSVG() : false)
       : this._isSVG;
+  }
+
+  // Gives yes if the compiler creates the child tags as SVG elements.
+  childrenAreSVG() {
+    return this.isSVG();
   }
 
   parentTag() {
@@ -16413,8 +16527,18 @@ class TagLike extends Node {
     );
   }
 
+  // The node that owns the render context of a dynamic tag. A tag that a
+  // method returns into that context is placed under this node, so a child
+  // of a component uses the slot that the child goes into.
+  contextOwner() {
+    let frag = this.fragment();
+    // an `if` or `switch` block places its tags where it is placed
+    while (frag instanceof TagSwitchFragment) frag = frag.fragment();
+    return frag instanceof TagSlotProxy ? frag.ref() : this.parentCache();
+  }
+
   renderContextFn() {
-    return "" + this.parentCache() + "[" + this.gsym("#getRenderContext") + "]";
+    return "" + this.contextOwner() + "[" + this.gsym("#getRenderContext") + "]";
   }
 
   // The child context of a keyed-list item, without making it current.
@@ -16424,7 +16548,7 @@ class TagLike extends Node {
 
   dynamicContextFn() {
     return (
-      "" + this.parentCache() + "[" + this.gsym("#getDynamicContext") + "]"
+      "" + this.contextOwner() + "[" + this.gsym("#getDynamicContext") + "]"
     );
   }
 
@@ -16654,6 +16778,10 @@ class TagContent extends TagLike {
       return value.c(this._o);
     }
 
+    if (this.parent() instanceof TagLoopFragment) {
+      return this.loopItemJS(value);
+    }
+
     if (
       this.parent() instanceof TagSwitchFragment ||
       (this._tvar &&
@@ -16799,6 +16927,54 @@ class TagContent extends TagLike {
 
     return "(" + parts.join(",") + ")";
   }
+
+  // Compiles the value as the next item of the keyed list of the loop. The
+  // list keeps one node for each item. A call gets a render context for each
+  // item, so that the tags that it makes are kept for each item.
+  loopItemJS(value) {
+    let loop = this.parent();
+    let isCall = value instanceof Call || value instanceof BangCall;
+    let parts = [];
+
+    if (isCall) {
+      parts.push(
+        "" +
+          loop.cvar() +
+          "[" +
+          this.gsym("#getDynamicContext") +
+          "](" +
+          this.osym("$") +
+          "," +
+          loop.kvar() +
+          ")",
+      );
+    }
+
+    parts.push("" + this.vvar() + "=" + value.c(this._o));
+
+    if (isCall) {
+      parts.push("" + this.runtime().renderContext + ".context=null");
+    }
+
+    parts.push(
+      "" +
+        this.ref() +
+        this.domCall("placeItem") +
+        "(" +
+        this.vvar() +
+        "," +
+        loop.cvar() +
+        "[" +
+        this.gsym("#getContext") +
+        "](" +
+        this.osym() +
+        ")," +
+        loop.kvar() +
+        "++)",
+    );
+
+    return "(" + parts.join(",") + ")";
+  }
 }
 
 class TagFragment extends TagLike {}
@@ -16880,7 +17056,9 @@ class TagSwitchFragment extends TagLike {
           if (!STACK.tsc()) {
             item._tvar = root.getInsertVar(nr);
           }
-          item.set({ detached: true });
+          // branchItem: the branch code places the item after it made the
+          // items of the branch
+          item.set({ detached: true, branchItem: true });
           nr++;
         }
       }
@@ -17584,8 +17762,22 @@ class Tag extends TagLike {
     return this._isSVG == null
       ? (this._isSVG =
           (this.type() instanceof TagTypeIdentifier && this.type().isSVG()) ||
-          (this._parent && this._parent.isSVG() && !this.isDynamicType()))
+          (this._parent &&
+            this._parent.childrenAreSVG() &&
+            !this.isDynamicType()))
       : this._isSVG;
+  }
+
+  // The children of foreignObject are HTML elements, as in the HTML parser. A
+  // child whose own name is an SVG name, such as svg, stays an SVG element.
+  childrenAreSVG() {
+    return (
+      this.isSVG() &&
+      !(
+        this.type() instanceof TagTypeIdentifier &&
+        this.type().name() == "foreignObject"
+      )
+    );
   }
 
   isAsset() {
@@ -17994,10 +18186,12 @@ class Tag extends TagLike {
       this._className = q + names.join(" ") + q;
     }
 
+    // A dynamic tag gets its static classes from `flags.reconcile` (below),
+    // also when its value is an element that the tag does not make.
     var params = [
       typ,
       fragment && !this.option("detached") ? fragment.tvar() : "null",
-      this._className || "null",
+      (!isDynamicType && this._className) || "null",
       "null",
     ];
 
@@ -18059,6 +18253,9 @@ class Tag extends TagLike {
     if (isSlot) {
       // the slot is not supposed to be inserted immediately
       params[1] = "null";
+      // The fragment of the fallback content gets the node that the slot is
+      // placed under. The runtime uses it to adopt the server nodes there.
+      params[2] = fragment.tvar();
     }
 
     // A tag that is created detached (an `if` branch, a keyed list item, a
@@ -18079,6 +18276,20 @@ class Tag extends TagLike {
         place = fragment.tvar();
       }
       if (place && !this.option("reference")) params[4] = place;
+    } else if (this.option("slotted") && !isSelf && !isSlot) {
+      // The only child of a slot (its fallback content) is placed where the
+      // slot is placed.
+      place = this.option("slotPlace");
+      if (place && !this.option("reference")) params[isFragment ? 2 : 4] = place;
+    } else if (
+      isFragment &&
+      params[1] == "null" &&
+      parent instanceof TagLoopFragment &&
+      parent.isKeyed()
+    ) {
+      // A fragment that is an item of a keyed list gets the list, as an
+      // element item does. The list places the item after its children.
+      params[2] = fragment.tvar();
     }
 
     var ctor = M(
@@ -18090,7 +18301,17 @@ class Tag extends TagLike {
       // TODO need to ensure that the name is resolved outside of render
       // what if it is on root?
       let par = params[1];
+      let refName = helpers.toValidIdentifier(this.option("reference").c());
       params[1] = "null";
+      // The getter of the reference makes the element, and the runtime gives
+      // the place of the creation call. During an adoption of server HTML,
+      // that place gives the server element of the reference, also when the
+      // render reads the reference before its place.
+      if (!STACK.tsc()) {
+        while (params.length < 4) params.push("null");
+        params[4] =
+          "" + this.runtime().getReferencePlace + "(this,'" + refName + "')";
+      }
       ctor = M("" + this.create_() + "(" + params.join(",") + ")", tagType);
       this.set({ ctor: ctor });
       // ctor = OP('=',OP('.',scope__.context,option(:reference)),LIT(ctor)).c()
@@ -18103,7 +18324,7 @@ class Tag extends TagLike {
       if (place && !STACK.tsc()) {
         let args = [
           this.scope__().context().c(),
-          "'" + helpers.toValidIdentifier(this.option("reference").c()) + "'",
+          "'" + refName + "'",
           par,
         ];
         if (par == "null") args.push(place);
@@ -18136,7 +18357,7 @@ class Tag extends TagLike {
 
       if (decl && !STACK.tsc()) {
         let head = decl._head || (decl._head = []);
-        let ref = helpers.toValidIdentifier(this.option("reference").c());
+        let ref = refName;
         let gen = this.option("ctor");
         // let sym = STACK.getSymbol
         // let body = "return this[{sym}] || (this[{sym}] = {gen})"
@@ -18243,6 +18464,7 @@ class Tag extends TagLike {
               tagType.c() +
               "," +
               (hasDynamicTagName ? 1 : 0) +
+              (this.option("branchItem") ? ",1" : "") +
               ")) || (" +
               this.bvar() +
               "=" +
@@ -18411,7 +18633,11 @@ class Tag extends TagLike {
       } else if (isSlot && this._consumed.length == 1) {
         // single child can act as slot?
         // if it is a string we dont really want to insert it at all
-        this._consumed[0].set({ detached: true, slotted: true });
+        this._consumed[0].set({
+          detached: true,
+          slotted: true,
+          slotPlace: fragment.tvar(),
+        });
         this._consumed[0]._tvar = this.tvar();
         this._consumed[0]._parent = parent;
 
@@ -18642,6 +18868,7 @@ class Tag extends TagLike {
             tagType.c() +
             "," +
             (hasDynamicTagName ? 1 : 0) +
+            (this.option("branchItem") ? ",1" : "") +
             ")";
           add(
             "(" +

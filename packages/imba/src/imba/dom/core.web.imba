@@ -268,6 +268,8 @@ extend class Node
 
 	def #placeChild item, f, prev
 		if claim.depth and prev === undefined and ##claimAt !== undefined
+			# An object that is not a node gives its text, as in a client render
+			item = String(item) if item and typeof item == 'object' and !item.#insertInto
 			return claim.place(self,item)
 
 		let type = typeof item
@@ -374,6 +376,22 @@ extend class Element
 		self.textContent = item
 		this
 
+	###
+	Sets the content to the HTML that `render(source)` returns. `id` names
+	the render function and its options. The server and the browser must give
+	the same HTML for the same `source` and `id`.
+
+	The server writes the hash of `source` and `id` in the page HTML. When
+	`imba.adopt` adopts the element and the hash is the same, the server nodes
+	stay and `render` does not run. Returns no in that case, else yes. Change
+	the nodes in the content after this call, so that the change applies to
+	the server nodes too.
+	###
+	def renderHTML source, render, id = ''
+		return no if claim.depth and ##claimAt !== undefined and claim.source(self,source,id)
+		innerHTML = render(source)
+		return yes
+
 	def #beforeReconcile
 		this
 
@@ -392,14 +410,26 @@ extend class Element
 			# unless deopted - we want to first cache the extflags
 			$flags = new Flags(self)
 			if flag$ == Element.prototype.flag$
-				flags$ext = self.className
+				flags$ext = #class
 			flagDeopt$()
 		return $flags
+
+	# The class that the flag methods write. While an adoption holds the class
+	# of a server element (`claimHoldClass` in `claim.imba`), this class is in
+	# `##claimClass`, and the element keeps its server class.
+	get #class
+		##claimClass ?? self.className
+
+	set #class value
+		if ##claimClass === undefined
+			self.className = value
+		else
+			##claimClass = value
 
 	def flag$ str
 		# Potentially slow
 		let ns = flags$ns
-		self.className = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
+		#class = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
 
 	def flagDeopt$
@@ -417,7 +447,7 @@ extend class Element
 		return flagSelf$(str)
 
 	def flagSync$
-		self.className = ((flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
+		#class = ((flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
 
 	def set$ key,value
 		# FIXME relatively slow
@@ -431,6 +461,18 @@ extend class Element
 				value = value === 'true'
 			self[key] = value
 		return
+
+	# Returns yes if this element is a native element that implements one of the
+	# DOM interfaces `names`, such as 'HTMLAnchorElement HTMLAreaElement'. An element
+	# of a tag class, such as a component, gives no: a dynamic tag then sets a
+	# property, as a static tag of a tag class does. The constructor of a tag
+	# class sets `__F`.
+	def implements$ names
+		return no if __F !== undefined
+		let classes = INTERFACE_LISTS[names] ||= names.split(' ').map(do(name) window[name]).filter(do(cls) cls)
+		for cls in classes
+			return yes if self isa cls
+		return no
 
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	def setAttr$ name, value
@@ -486,6 +528,9 @@ extend class Element
 			ns ? setAttributeNS(ns,prefix + ':' + name,value) : setAttribute(prefix + ':' + name,value)
 		return
 
+# The classes of each list of interface names that Element#implements$ got.
+const INTERFACE_LISTS = {}
+
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
 const ATTRIBUTE_NAMESPACES = {
 	xlink: 'http://www.w3.org/1999/xlink'
@@ -504,6 +549,19 @@ export def getReference owner, name, up, place
 	let el = claim.depth ? claim.reference(owner,name,place or up) : owner[name]
 	el.##up = up
 	return el
+
+# Returns the place for the creation call in the getter of the reference
+# `name` of `owner`, or null. During an adoption, this place gives the server
+# element of the reference, also when the render reads the reference before
+# its place.
+export def getReferencePlace owner, name
+	claim.depth ? claim.referencePlace(owner,name) : null
+
+# Calls `fn`, which renders a view and returns its root, and returns that
+# root. During an adoption past its time budget, the unit can return the
+# server element of the root instead and call `fn` in a later task.
+export def unit fn
+	(claim.depth or claim.waiting) ? claim.unit(fn) : fn!
 
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
@@ -538,9 +596,19 @@ extend class SVGElement
 		unless $flags
 			$flags = new Flags(self)
 			if flag$ == SVGElement.prototype.flag$
-				flags$ext = className.baseVal
+				flags$ext = #class
 			flagDeopt$()
 		return $flags
+
+	# See `#class` of Element.
+	get #class
+		##claimClass ?? self.className.baseVal
+
+	set #class value
+		if ##claimClass === undefined
+			self.setAttribute('class',value)
+		else
+			##claimClass = value
 
 	def set$ key,value
 		let cache = descriptorCache[nodeName] ||= {}
@@ -554,7 +622,7 @@ extend class SVGElement
 
 	def flag$ str
 		let ns = flags$ns
-		self.setAttribute('class',ns ? (ns + (flags$ext = str)) : (flags$ext = str))
+		#class = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
 
 	def flagSelf$ str
@@ -565,7 +633,7 @@ extend class SVGElement
 		return flagSelf$(str)
 
 	def flagSync$
-		self.setAttribute('class',(flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or ''))
+		#class = (flags$ns or '') + (flags$ext or '') + ' ' + (flags$own || '') + ' ' + ($flags or '')
 
 extend class SVGSVGElement
 
@@ -707,6 +775,7 @@ Object.assign(claimDOM,{
 	svg: makeSVGElement
 	component: makeComponent
 	constructors: CustomTagConstructors
+	types: CUSTOM_TYPES
 	names: CustomTagToElementNames
 	builtins: supportsCustomizedBuiltInElements
 })
@@ -714,7 +783,7 @@ Object.assign(claimDOM,{
 export def createDynamic value, parent, flags, text, place
 	if value == null or value == undefined
 		if claim.depth
-			let node = claim.place(parent or place,null)
+			let node = claim.empty(parent,place)
 			return node if node
 		return createComment('')
 	elif value isa Node
@@ -736,15 +805,19 @@ export def getTagType name, klass
 	if window[name]
 		return window[name]
 
+# The parent class of the customized built-in tags of each element interface
+# class, such as the parent class of `tag x-avatar < img` for HTMLImageElement.
+const BUILTIN_CLASSES = new WeakMap
+
 export def getSuperTagType name, klass, cmp
 	let typ = getTagType(name,klass)
 	if !typ
-		console.warn "could not inherit from undefined tag type {name}"
+		throw new Error("A tag extends <{name}>, which is not defined. Load the code that defines <{name}> before the tags that extend it.")
 
 	let custom = typ == cmp or (typ.prototype instanceof cmp) or typ.prototype.#htmlNodeName
 
 	if !custom
-		let cls = typ.prototype.#ImbaElement
+		let cls = BUILTIN_CLASSES.get(typ)
 
 		if !cls
 			cls = class CustomBuiltInElement < typ
@@ -753,7 +826,7 @@ export def getSuperTagType name, klass, cmp
 					__slots = {}
 					__F = 0
 
-			typ.prototype.#ImbaElement = cls
+			BUILTIN_CLASSES.set(typ,cls)
 			let descriptors = Object.getOwnPropertyDescriptors(cmp.prototype)
 			Object.defineProperties(cls.prototype,descriptors)
 			cls.prototype.#htmlNodeName = name

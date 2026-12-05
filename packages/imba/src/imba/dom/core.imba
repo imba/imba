@@ -11,7 +11,8 @@ import {AsyncLocalStorage} from '../bindings'
 import {Flags} from './flags'
 import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
-import {hashString} from './hash'
+import {hashString,sourceHash} from './hash'
+import {nestingCheck,reportInvalidNesting} from './nesting'
 
 const manifest = {}
 
@@ -92,60 +93,23 @@ const SERVER_CLASSES = {}
 # The class of each DOM interface that is in use, by interface name.
 const INTERFACE_CLASSES = {}
 
+# The classes of each list of interface names that Element#implements$ got.
+const INTERFACE_LISTS = {}
+
 # The values of the IDL properties that no attribute shows, such as `checked` of an input.
 const STATE = Symbol('state')
 
-# The token list of an attribute, such as `relList` for the `rel` attribute.
-class AttributeTokenList
-	def constructor node, name
-		#node = node
-		#name = name
-
-	get value
-		#node.getAttribute(#name) ?? ''
-
-	set value value
-		#node.setAttribute(#name,String(value))
-
-	# HTML splits the tokens at ASCII whitespace only.
-	get #tokens
-		self.value.split(/[\t\n\f\r ]+/).filter(do(token) token)
-
-	get length
-		#tokens.length
-
-	def contains token
-		#tokens.indexOf(token) >= 0
-
-	def add ...tokens
-		let list = #tokens
-		for token in tokens
-			list.push(token) unless list.indexOf(token) >= 0
-		self.value = list.join(' ')
-		return
-
-	def remove ...tokens
-		self.value = #tokens.filter(do(token) tokens.indexOf(token) == -1).join(' ')
-		return
-
-	def toggle token, force
-		let next = force === undefined ? !contains(token) : !!force
-		next ? add(token) : remove(token)
-		return next
-
-	def toString
-		self.value
-
-# Gives the class names of the element `el` as one text.
+# Gives the text of the class attribute of the element `el`, as it was set.
 def classText el
-	let text = el[CLASS_TEXT]
-	el.##classList ? el.##classList.toString() : (text ? text.trim() : '')
+	el[CLASS_TEXT] or ''
 
+# Sets the text of the class attribute of the element `el`. A new class
+# attribute comes after the attributes that the element has, as in the
+# browser: `#classAt` keeps the number of attributes before it.
 def setClassText el, text
-	if el.##classList
-		el.##classList.classes = text.split(' ')
-	else
-		el[CLASS_TEXT] = text
+	if el[CLASS_TEXT] == null and el.attributes !== NO_ATTRIBUTES
+		el.#classAt = Object.keys(el.attributes).length
+	el[CLASS_TEXT] = text
 
 # Gives the text of the style attribute of the element `el`: the text that
 # setAttribute stored, then the declarations that code set on `style`.
@@ -172,6 +136,7 @@ def storeAttribute el, name, value
 		setClassText(el,value)
 		return
 	el.##style.#clear! if name == 'style' and el.##style
+	nonceAttributeChanging(el,value) if name == 'nonce'
 	# With no prototype, a name such as `__proto__` is an own key as any other.
 	el.attributes = Object.create(null) if el.attributes === NO_ATTRIBUTES
 	if changesSelection(name)
@@ -185,12 +150,16 @@ def storeAttribute el, name, value
 # Removes the attribute `name` of the element `el`.
 def deleteAttribute el, name
 	if name == 'class'
-		setClassText(el,'')
+		el[CLASS_TEXT] = null
 		return
 	el.##style.#clear! if name == 'style' and el.##style
-	return unless HAS_OWN.call(el.attributes,name)
-	let old = el.attributes[name]
-	delete el.attributes[name]
+	let attrs = el.attributes
+	return unless HAS_OWN.call(attrs,name)
+	let old = attrs[name]
+	# If the attribute is before the class attribute, the class attribute is now one place earlier.
+	el.#classAt -= 1 if el.#classAt and Object.keys(attrs).indexOf(name) < el.#classAt
+	nonceAttributeChanging(el,null) if name == 'nonce'
+	delete attrs[name]
 	el.#attributeChanged(name,old) if changesSelection(name)
 	return
 
@@ -204,6 +173,191 @@ def readAttribute el, name
 		let text = styleText(el)
 		return (text or HAS_OWN.call(attrs,'style')) ? text : null
 	HAS_OWN.call(attrs,name) ? attrs[name] : null
+
+# Gives the nonce of the element `el`: the value of the nonce attribute, until
+# code sets the nonce.
+def nonceOf el
+	let state = el[STATE]
+	return state.nonce if state and Reflect.has(state,'nonce')
+	readAttribute(el,'nonce') ?? ''
+
+# Runs before the nonce attribute of the element `el` gets the value `value`, or
+# before its removal if `value` is null. As in Chromium, a value that is not empty
+# becomes the nonce, an empty value keeps the nonce, and a removal empties it.
+def nonceAttributeChanging el, value
+	if value === ''
+		(el[STATE] ||= {}).nonce = nonceOf(el)
+	elif el[STATE]
+		delete el[STATE].nonce
+	return
+
+# Gives `copy` the states `names` that code set on the element `el`.
+def copyStates el, copy, names
+	let state = el[STATE]
+	return unless state
+	for name in names
+		(copy[STATE] ||= {})[name] = state[name] if Reflect.has(state,name)
+	return
+
+# Gives the names of the attributes of the element `el`, in the order in which
+# code added them. A style attribute that only `style` declarations give comes last.
+def attributeNames el
+	let names = el.attributes === NO_ATTRIBUTES ? [] : Object.keys(el.attributes)
+	names.splice(el.#classAt or 0,0,'class') if classText(el)
+	names.push('style') if styleText(el) and names.indexOf('style') == -1
+	names
+
+# Adds the attribute `name` of the element `el` with an empty value if it is
+# absent, and removes it if it is present. A `force` of yes only adds it, and
+# a `force` of no only removes it. Gives yes if the element then has the attribute.
+def toggleStoredAttribute el, name, force
+	let given = force !== undefined
+	if readAttribute(el,name) == null
+		return no if given and !force
+		storeAttribute(el,name,'')
+		return yes
+	return yes if given and force
+	deleteAttribute(el,name)
+	return no
+
+const ASCII_WHITESPACE = /[\t\n\f\r ]/
+const ASCII_WHITESPACES = /[\t\n\f\r ]+/
+
+# Gives the tokens of the text in their order, each token one time.
+def parseTokens text
+	let tokens = []
+	for token in text.split(ASCII_WHITESPACES)
+		tokens.push(token) if token and tokens.indexOf(token) == -1
+	tokens
+
+def emptyTokenError method
+	new DOMException("Failed to execute '{method}' on 'DOMTokenList': The token provided must not be empty.",'SyntaxError')
+
+def spaceTokenError method, token
+	new DOMException("Failed to execute '{method}' on 'DOMTokenList': The token provided ('{token}') contains HTML space characters, which are not valid in tokens.",'InvalidCharacterError')
+
+# Gives the token as a string. An empty token or a token with ASCII
+# whitespace throws, as in the browser.
+def validToken method, token
+	token = String(token)
+	throw emptyTokenError(method) if token == ''
+	throw spaceTokenError(method,token) if ASCII_WHITESPACE.test(token)
+	token
+
+# The DOMTokenList of the attribute `name` of the element `el`, such as
+# `classList` for `class` and `relList` for `rel`. It has the rules of
+# Chromium: the tokens are the words of the attribute, in their order, each
+# word one time. A change writes the tokens again, with one space between
+# them.
+export class DOMTokenList
+	def constructor el, name
+		#el = el
+		#name = name
+		#text = ''
+		#tokens = []
+
+	# Gives the tokens. The list parses the attribute again only when its text changed.
+	get #list
+		let text = readAttribute(#el,#name) ?? ''
+		unless text === #text
+			#text = text
+			#tokens = parseTokens(text)
+		#tokens
+
+	def #write tokens
+		#text = tokens.join(' ')
+		#tokens = tokens
+		storeAttribute(#el,#name,#text)
+		return
+
+	get length
+		#list.length
+
+	get value
+		readAttribute(#el,#name) ?? ''
+
+	set value value
+		storeAttribute(#el,#name,String(value))
+
+	def item index
+		#list[index >>> 0] ?? null
+
+	def contains token
+		#list.indexOf(String(token)) >= 0
+
+	def add ...tokens
+		tokens = tokens.map(do(token) validToken('add',token))
+		let list = #list.slice!
+		for token in tokens
+			list.push(token) if list.indexOf(token) == -1
+		#write(list)
+		return
+
+	# On an element without the attribute, a remove changes nothing, as in Chromium.
+	def remove ...tokens
+		tokens = tokens.map(do(token) validToken('remove',token))
+		return if readAttribute(#el,#name) == null
+		#write(#list.filter(do(token) tokens.indexOf(token) == -1))
+		return
+
+	def toggle token, force
+		token = validToken('toggle',token)
+		let list = #list
+		if list.indexOf(token) >= 0
+			return yes if force !== undefined and force
+			#write(list.filter(do(item) item != token))
+			return no
+		return no if force !== undefined and !force
+		#write(list.concat([token]))
+		return yes
+
+	# The new token takes the place of the first of the two tokens, and the
+	# other one goes.
+	def replace token, newToken
+		token = String(token)
+		newToken = String(newToken)
+		throw emptyTokenError('replace') if token == '' or newToken == ''
+		for item in [token,newToken]
+			throw spaceTokenError('replace',item) if ASCII_WHITESPACE.test(item)
+		let list = #list
+		return no if list.indexOf(token) == -1
+		let next = []
+		let placed = no
+		for item in list
+			if item == token or item == newToken
+				next.push(newToken) unless placed
+				placed = yes
+			else
+				next.push(item)
+		#write(next)
+		return yes
+
+	# Only the browser knows the tokens that `rel`, `sandbox` and other
+	# attributes support, so for them the server DOM throws an error.
+	def supports token
+		if #name == 'class'
+			throw new TypeError("Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.")
+		throw new Error("The server DOM does not know the tokens that the attribute '{#name}' supports.")
+
+	def forEach callback, thisArg
+		for token, index in #list.slice!
+			callback.call(thisArg,token,index,self)
+		return
+
+	def entries
+		#list.slice!.entries!
+
+	def keys
+		#list.slice!.keys!
+
+	def values
+		#list.slice!.values!
+
+	def [Symbol.iterator]
+		#list.slice!.values!
+
+	def toString
+		self.value
 
 # Returns the property descriptor of the IDL property `name`.
 # `members` holds the types of the IDL properties of the interface, as in schema.mjs.
@@ -228,7 +382,8 @@ def idlDescriptor name, members
 			let value = readAttribute(this,attr)
 			value == null ? (details[0] ?? empty) : String(value).toLowerCase!
 	elif kind == 't'
-		getter = do new AttributeTokenList(this,attr)
+		# Each read gives the same list, as in the browser.
+		getter = do (this.##tokenLists ||= {})[attr] ||= new DOMTokenList(this,attr)
 	elif kind == 'b'
 		getter = do readAttribute(this,attr) != null
 		setter = do(value) value ? storeAttribute(this,attr,'') : deleteAttribute(this,attr)
@@ -266,7 +421,9 @@ def idlDescriptor name, members
 	elif kind == 'v'
 		# The holder is the IDL property that writes the state into the HTML,
 		# like `defaultChecked` for `checked`. The parsed HTML then has the same state.
+		# A state without a holder has the value of a new element until code sets it.
 		let holder = details[0]
+		let initial = details[1]
 		let held = holder and members[holder]
 		let flag = held and (held isa Array ? held[0] : held) == 'b'
 		let holderAttr = held isa Array ? held[1] : (held and held != 'text' ? holder.toLowerCase! : null)
@@ -274,10 +431,17 @@ def idlDescriptor name, members
 			let state = this[STATE]
 			if state and Reflect.has(state,name)
 				return state[name]
-			holder ? this[holder] : undefined
+			holder ? this[holder] : initial
 		setter = do(value)
+			# The value gets the type of the state, as WebIDL converts it.
 			if holder
 				value = flag ? !!value : (value == null ? '' : String(value))
+			elif typeof initial == 'boolean'
+				value = !!value
+			elif typeof initial == 'number'
+				value = Number(value)
+			elif typeof initial == 'string'
+				value = String(value)
 			(this[STATE] ||= {})[name] = value
 			if holder
 				if value === '' and holderAttr
@@ -307,19 +471,42 @@ def interfaceClass name
 	INTERFACE_CLASSES[name] = cls
 	return cls
 
+# Returns the name of the DOM interface of the native tag `name`, such as
+# HTMLImageElement for `img`, or null if `name` is not a native tag. `klass` is
+# the name of the interface, if known.
+def nativeInterface name, klass
+	return klass if INTERFACES[klass]
+	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
+	ELEMENTS[svg ? 'svg:' + name.slice(4) : name] or null
+
 # Returns the class of the tag `name`. `klass` is the name of its DOM interface, if known.
 export def getTagType name, klass
 	return TYPES[name].klass if TYPES[name]
 	let svg = name.indexOf('svg:') == 0 or name.indexOf('svg_') == 0
-	let iname = INTERFACES[klass] ? klass : ELEMENTS[svg ? 'svg:' + name.slice(4) : name]
-	return interfaceClass(iname or (svg ? 'SVGElement' : 'HTMLElement'))
+	return interfaceClass(nativeInterface(name,klass) or (svg ? 'SVGElement' : 'HTMLElement'))
+
+# Returns the parent class of a tag whose parent tag `name` is not defined. Its
+# elements throw an error when code makes them, before the code of the tag
+# runs. So node can load code that defines such a tag, if no render makes its
+# elements.
+def undefinedTagClass name, cmp
+	let cls = class UndefinedTagElement < cmp
+		def setup$
+			let tag = constructor.nodeName
+			throw new Error("The tag <{tag}> extends <{name}>, which was not defined before the tags that extend it. Load the code that defines <{name}> first.")
+	return cls
+
+# The parent class of the customized built-in tags of each element interface
+# class, such as the parent class of `tag x-avatar < img` for HTMLImageElement.
+const BUILTIN_CLASSES = new WeakMap
 
 export def getSuperTagType name, klass, cmp
+	return undefinedTagClass(name,cmp) unless TYPES[name] or nativeInterface(name,klass)
 	let typ = getTagType(name,klass)
 	let custom = typ == cmp or typ.prototype isa cmp or typ.prototype.#htmlNodeName
 
 	if !custom
-		let cls = typ.prototype.#ImbaElement
+		let cls = BUILTIN_CLASSES.get(typ)
 
 		if !cls
 			cls = class CustomBuiltInElement < typ
@@ -328,7 +515,7 @@ export def getSuperTagType name, klass, cmp
 					__slots = {}
 					__F = 0
 
-			typ.prototype.#ImbaElement = cls
+			BUILTIN_CLASSES.set(typ,cls)
 			let descriptors = Object.getOwnPropertyDescriptors(cmp.prototype)
 			Object.defineProperties(cls.prototype,descriptors)
 			cls.prototype.#htmlNodeName = name
@@ -371,6 +558,11 @@ const escapeTextContent = do(val, nodeName)
 		str = str.replace(TEXT_SPECIAL_ALL,escapeChar)
 	return str
 
+# Gives the error of the element query `method`, such as querySelector, when
+# code calls it on `target` ('element' or 'document') with `arg`.
+def noElementQuery method, arg, target = 'element'
+	new Error("{target}.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
+
 # could create a fake document
 export class Document
 
@@ -391,9 +583,10 @@ export class Document
 	get nodeName
 		'#document'
 
+	# The flags of an html element, as in the browser. The server document has
+	# no element tree, so it keeps an html element only for its flags.
 	get flags
-		# should be the html root
-		#flags ||= new Flags({classList: new DOMTokenList(self)})
+		(#root ||= self.createElement('html')).flags
 
 	get scripts
 		#scripts ||= []
@@ -430,17 +623,35 @@ export class Document
 			return el
 		return self.createElement(name)
 
+	# `createTextNode(undefined)` gives "undefined", as in the browser.
 	def createTextNode value
-		return new Text(value)
+		return new Text(String(value))
 
 	def createComment value
-		return new Comment(value)
+		return new Comment(String(value))
 
 	def createDocumentFragment
 		return new DocumentFragment
 
+	# The server DOM does not query elements. These queries throw an error that
+	# names the call and its argument.
 	def getElementById id
-		return null
+		throw noElementQuery('getElementById',id,'document')
+
+	def getElementsByClassName names
+		throw noElementQuery('getElementsByClassName',names,'document')
+
+	def getElementsByName name
+		throw noElementQuery('getElementsByName',name,'document')
+
+	def getElementsByTagName name
+		throw noElementQuery('getElementsByTagName',name,'document')
+
+	def querySelector selectors
+		throw noElementQuery('querySelector',selectors,'document')
+
+	def querySelectorAll selectors
+		throw noElementQuery('querySelectorAll',selectors,'document')
 
 const doc = new Document
 
@@ -463,41 +674,6 @@ export class Window
 
 # Code that Imba compiles for node reads `window` from here.
 export const window = new Window
-
-# could optimize by using a dictionary in addition to keys
-# where we cache the indexes?
-# export these as well?
-class DOMTokenList
-
-	def constructor dom, classes
-		this.classes = classes or []
-		this.dom = dom
-
-	def add flag
-		self.classes.push(flag) unless self.classes.indexOf(flag) >= 0
-		self
-
-	def remove flag
-		# TODO implement!
-		# self.classes.push(flag) unless self.classes.indexOf(flag) >= 0
-		let idx = self.classes.indexOf(flag)
-		if idx >= 0
-			self.classes.splice(idx,1)
-		self
-
-	def toggle flag
-		self.contains(flag) ? self.remove(flag) : self.add(flag)
-		self
-
-	def contains flag
-		self.classes.indexOf(flag) >= 0
-
-	def clone dom
-		new DOMTokenList(dom,self.classes.slice(0))
-
-	def toString
-		# beware of perf
-		self.classes.join(" ").trim()
 
 # Gives the CSS name of the style property `name`, as the browser does:
 # `backgroundImage` is `background-image`, `webkitLineClamp` is
@@ -644,6 +820,15 @@ const contextHandler =
 				val = ctx[name]
 		return val
 
+# The characters between two class names in a class attribute value.
+const CLASS_SEPARATORS = /[\t\n\f\r ]+/
+
+# The name of a custom property in var()
+const VAR_USE = /var\(\s*(--[^\s,)]+)/g
+
+# True for the character codes that the HTML standard reads as white space.
+const isHTMLSpace = do(code) code == 32 or code == 10 or code == 9 or code == 12 or code == 13
+
 # Collects the HTML that the #writeHTML methods of the nodes append to `html`.
 export class HTMLWriter
 	html = ''
@@ -655,8 +840,9 @@ export class HTMLWriter
 	ids = 0
 	depth = 0
 	# The ` data-ssr` number of each component that has slot content, which
-	# SlotStart writes.
-	slotIds = null
+	# SlotStart writes, or references that its render reads before their
+	# place, which the reference elements write in `data-ssr-ref`.
+	adoptIds = null
 	# renderStream sets `deferred` to the components that render later. The
 	# writer stops at the first one (`stop`), and `frames` keeps the open
 	# nodes around it, innermost first, to go on from (see writeChildren).
@@ -666,6 +852,115 @@ export class HTMLWriter
 	# The options that have the `selected` attribute in the HTML, by select
 	# element (see writtenSelection).
 	selections = null
+	# When the writer collects names (writeHTML, renderStream): the class names
+	# and the tag names with a dash that the HTML has, the custom properties
+	# that its style attributes use, and the class attribute values that
+	# addNames has read. Else null.
+	classes = null
+	tags = null
+	vars = null
+	classTexts = null
+
+	# Starts to collect the names of the elements that the writer writes.
+	def collect
+		classes = new Set
+		tags = new Set
+		vars = new Set
+		classTexts = new Set
+		self
+
+	# Adds the names of an element. `cls` is its class attribute value, or null.
+	def addNames tag, cls
+		tags.add(tag) if tag.indexOf('-') > 0
+		if cls and !classTexts.has(cls)
+			classTexts.add(cls)
+			for name in cls.split(CLASS_SEPARATORS) when name
+				classes.add(name)
+		return
+
+	# Adds the custom properties that `style`, a style attribute value, uses in var().
+	def addVars style
+		for found of style.matchAll(VAR_USE)
+			vars.add(found[1])
+		return
+
+	# The collected names as {classes, tags, vars}, three arrays of strings.
+	get names
+		{classes: Array.from(classes), tags: Array.from(tags), vars: Array.from(vars)}
+
+# The index of the first character at or after `i` that is not white space.
+const skipHTMLSpace = do(html,i)
+	while i < html.length and isHTMLSpace(html.charCodeAt(i))
+		i++
+	return i
+
+# The index of the first character at or after `i` that ends a tag name or an
+# attribute name: white space, `/` or `>`, and `=` when `equals` is yes.
+const htmlNameEnd = do(html,i,equals)
+	while i < html.length
+		let code = html.charCodeAt(i)
+		break if isHTMLSpace(code) or code == 47 or code == 62 or (equals and code == 61)
+		i++
+	return i
+
+# Adds the names of the elements of an HTML text to `out` (see
+# HTMLWriter#addNames and HTMLWriter#addVars). The text of an element that the
+# browser reads as text, such as a script, is not read.
+def collectHTMLNames out, html
+	let len = html.length
+	let i = 0
+	while (i = html.indexOf('<',i)) >= 0
+		if html.startsWith('<!--',i)
+			i = html.indexOf('-->',i + 4)
+			return if i == -1
+			i += 3
+			continue
+		i++
+		let code = html.charCodeAt(i)
+		# a start tag starts with an ASCII letter
+		continue unless (code >= 97 and code <= 122) or (code >= 65 and code <= 90)
+		let end = htmlNameEnd(html,i,no)
+		let tag = html.slice(i,end).toLowerCase!
+		let cls = null
+		i = end
+		# the attributes, up to the end of the start tag
+		while i < len
+			code = html.charCodeAt(i)
+			if code == 62 # >
+				i++
+				break
+			if isHTMLSpace(code) or code == 47 # /
+				i++
+				continue
+			end = htmlNameEnd(html,i,yes)
+			let attr = html.slice(i,end)
+			i = skipHTMLSpace(html,end)
+			continue unless html.charCodeAt(i) == 61 # =
+			i = skipHTMLSpace(html,i + 1)
+			let quote = html[i]
+			let value
+			if quote == '"' or quote == "'"
+				end = html.indexOf(quote,i + 1)
+				end = len if end == -1
+				value = html.slice(i + 1,end)
+				i = end + 1
+			else
+				end = i
+				while end < len and !isHTMLSpace(html.charCodeAt(end)) and html.charCodeAt(end) != 62
+					end++
+				value = html.slice(i,end)
+				i = end
+			if attr.length == 5
+				let name = attr.toLowerCase!
+				cls = value if name == 'class'
+				out.addVars(value) if name == 'style'
+		out.addNames(tag,cls)
+		if textOnlyElements[tag]
+			let close = new RegExp('</' + tag,'ig')
+			close.lastIndex = i
+			return unless close.test(html)
+			i = close.lastIndex
+	return
 
 # The server render slice that runs now (renderStream). During a slice,
 # Component#commit leaves a component unrendered when the slice is past its
@@ -720,11 +1015,6 @@ def checkHierarchy parent, node
 	if node === parent or (node.childNodes..length and node.contains(parent))
 		throw new DOMException('The new child element contains the parent.','HierarchyRequestError')
 	return
-
-# Gives the error of the element query `method`, such as querySelector, when
-# code calls it with `arg`.
-def noElementQuery method, arg
-	new Error("element.{method}({JSON.stringify(String(arg))}): the server DOM does not query elements, so a server render cannot call it")
 
 # Removes the children of the fragment `frag` and returns them in order.
 def takeChildren frag
@@ -1017,6 +1307,10 @@ export class Node
 			node = node.parentNode
 		return node
 
+	# Gives yes if the root of the node is a document, as in the browser.
+	get isConnected
+		self.getRootNode!.nodeType == 9
+
 	def remove
 		self.parentNode..removeChild(self)
 		return
@@ -1180,14 +1474,21 @@ export class Node
 				return res
 
 		else
+			# An object that is not a node gives its text
+			if !item.#insertInto
+				return #placeChild(String(item),f,prev)
+
 			return prev ? prev.#replaceWith(item,this) : item.#insertInto(this,null)
 		return
 
+# A node that is in no parent gives a parentNode of null, as in the browser.
+Node.prototype.parentNode = null
+
 export class Text < Node
 
-	def constructor str
+	def constructor value = ''
 		super()
-		self.textContent = str ?? ''
+		#data = String(value)
 		self
 
 	get nodeType
@@ -1200,19 +1501,30 @@ export class Text < Node
 		NO_NODES
 
 	get data
-		String(self.textContent)
+		#data
 
+	# `null` gives an empty text and `undefined` gives "undefined", as in the browser.
 	set data value
-		self.textContent = value == null ? '' : String(value)
+		#data = value === null ? '' : String(value)
 
 	get nodeValue
-		self.data
+		#data
 
 	set nodeValue value
-		self.data = value
+		self.textContent = value
+
+	get textContent
+		#data
+
+	# `null` and `undefined` give an empty text, as in the browser.
+	set textContent value
+		#data = value == null ? '' : String(value)
 
 	get length
 		self.data.length
+
+	def cloneNode
+		new Text(#data)
 
 	get outerHTML
 		self.textContent
@@ -1222,9 +1534,9 @@ export class Text < Node
 
 export class Comment < Node
 
-	def constructor value
+	def constructor value = ''
 		super()
-		self.value = value
+		self.value = String(value)
 
 	get nodeType
 		8
@@ -1238,20 +1550,25 @@ export class Comment < Node
 	get data
 		String(self.value ?? '')
 
+	# `null` gives an empty text and `undefined` gives "undefined", as in the browser.
 	set data value
-		self.value = value == null ? '' : String(value)
+		self.value = value === null ? '' : String(value)
 
 	get nodeValue
 		self.data
 
 	set nodeValue value
-		self.data = value
+		self.textContent = value
 
 	get textContent
 		self.data
 
+	# `null` and `undefined` give an empty text, as in the browser.
 	set textContent value
-		self.data = value
+		self.value = value == null ? '' : String(value)
+
+	def cloneNode
+		new Comment(self.data)
 
 	get outerHTML
 		# Data that starts with `>` or `->`, or has `-->` or `--!>`, would end the comment early.
@@ -1275,7 +1592,7 @@ class SlotStart < Comment
 
 	def #writeHTML out, parentName
 		let slot = #slot
-		let id = out.slotIds..get(slot.##up)
+		let id = out.adoptIds..get(slot.##up)
 		return unless id
 		let name = slot.#slotName
 		out.html += "<!--[{id}{name == '__' ? '' : '.' + name}-->"
@@ -1286,16 +1603,22 @@ export def createSlotStart slot
 	new SlotStart(slot)
 
 ###
-Gives the HTML of `node` in an object: {html}. For an element, the HTML is the
-text of `String(node)`. With `adoptable: yes`, the HTML also has the adoption
-marks, which `adopt` of `imba/adopt` reads in the browser. The `adoptable`
-option is experimental, as `imba/adopt` is.
+Gives the HTML of `node` and the names that the CSS rules of a page can need:
+{html, names}. For an element, the HTML is the text of `String(node)`.
+`names.classes` holds each class name of the HTML, `names.tags` each tag name
+with a dash, and `names.vars` each custom property that a style attribute
+uses in var(), one time each, in the order of their first use. The names
+include the elements of the HTML that an `innerHTML` value sets. With
+`adoptable: yes`, the HTML also has the adoption marks, which `adopt` of
+`imba/adopt` reads in the browser. The `adoptable` option is experimental, as
+`imba/adopt` is.
 ###
 export def writeHTML node, o = {}
 	let out = new HTMLWriter
 	out.adoptable = !!o.adoptable
+	out.collect!
 	writeNode(node,out,null)
-	return {html: out.html}
+	return {html: out.html, names: out.names}
 
 # Renders a component that renderStream deferred, before a writer writes it.
 def renderDeferred comp
@@ -1428,14 +1751,8 @@ export class Element < Node
 	get tagName
 		self.nodeName
 
-	# The class names are one string (CLASS_TEXT) until code reads classList.
-	# Then the DOMTokenList holds them.
 	get classList
-		unless ##classList
-			let text = self[CLASS_TEXT]
-			##classList = new DOMTokenList(self, text ? text.split(' ') : [])
-			self[CLASS_TEXT] = null
-		##classList
+		##classList ||= new DOMTokenList(self,'class')
 
 	get style
 		##style ||= new StyleDeclaration
@@ -1549,6 +1866,19 @@ export class Element < Node
 		deleteAttribute(self,asciiLowercase(String(name)))
 		return
 
+	# Adds the attribute `name` with an empty value if it is absent, and removes
+	# it if it is present. `force` yes only adds it, and `force` no only removes it.
+	# Gives yes if the element then has the attribute.
+	def toggleAttribute name, force
+		toggleStoredAttribute(self,checkedAttributeName(name,yes),force)
+
+	# Gives the names of the attributes in the order in which code added them.
+	def getAttributeNames
+		attributeNames(self)
+
+	def hasAttributes
+		attributeNames(self).length > 0
+
 	# noop
 	def addEventListener
 		self
@@ -1561,9 +1891,18 @@ export class Element < Node
 		self
 
 	# The server keeps the HTML as text, so the tree members do not see its nodes.
+	# `null` gives an empty text and `undefined` gives "undefined", as in the browser.
 	set innerHTML value
 		#clearChildren!
-		#innerHTML = value
+		#innerHTML = value === null ? '' : String(value)
+
+	# Sets the content to the HTML that `render(source)` returns. `id` names
+	# the render function and its options. When the page can be adopted, the
+	# page HTML gets the hash of `source` and `id` in `data-ssr-s`.
+	def renderHTML source, render, id = ''
+		innerHTML = render(source)
+		#htmlSource = sourceHash(source,id)
+		return yes
 
 	get innerHTML
 		# a component that renderStream deferred renders before its children are read
@@ -1582,6 +1921,7 @@ export class Element < Node
 				options += node.#optionCount or 0
 		nodes.length = 0
 		#innerHTML = null if #innerHTML
+		#htmlSource = null if #htmlSource
 		optionsRemoved(self,options) if options
 
 	# The text of the descendants. The text of the HTML that innerHTML set is not in it.
@@ -1621,6 +1961,30 @@ export class Element < Node
 		checkHierarchy(self,node) if node
 		#clearChildren!
 		self.appendChild(node) if node
+		return
+
+	# Gives a copy of the element and its attributes. With `deep`, the copy also
+	# has copies of the child nodes, as in the browser.
+	def cloneNode deep = no
+		let copy = new self.constructor(#elementName)
+		copy.#elementName = #elementName
+		unless self.attributes === NO_ATTRIBUTES
+			for own name,value of self.attributes
+				storeAttribute(copy,name,value)
+		copy[CLASS_TEXT] = self[CLASS_TEXT]
+		copy.#classAt = #classAt
+		Object.assign(copy.style,##style) if ##style
+		self.#cloneState(copy)
+		if deep
+			copy.#innerHTML = #innerHTML
+			for child in self.childNodes
+				copy.appendChild(child.cloneNode(yes))
+		return copy
+
+	# Gives `copy` the states that a copy keeps in the browser. As in Chromium,
+	# a copy keeps the nonce if the element has a nonce attribute.
+	def #cloneState copy
+		copyStates(self,copy,['nonce']) if readAttribute(self,'nonce') != null
 		return
 
 	# The server DOM does not query elements. These queries throw an error that
@@ -1671,17 +2035,22 @@ export class Element < Node
 		# one string, as two adjacent texts are: together they can end the element.
 		if html and (name == 'script' or name == 'style') and self.childNodes.length
 			return writeChildren(self,out,0,name,String(html))
-		out.html += html if html
+		if html
+			out.html += html
+			collectHTMLNames(out,String(html)) if out.classes and !textOnlyElements[name]
 		# `imba.adopt` takes the nodes after this comment for the nodes after the HTML
 		out.html += '<!--/' + hash + '-->' if hash and self.childNodes.length and !textOnlyElements[name]
 		writeChildren(self,out,0,name)
 
 	# Appends the HTML of the element and its children to `out.html`.
 	def #writeElement out
+		reportInvalidNesting(self) if nestingCheck.active
 		let typ = #elementName
 		let nativeType = #htmlNodeName
 		let idattr = self.id
-		let cls = classText(self)
+		# The spaces at the start and end of the class text have no meaning
+		# for the class names, so the HTML does not get them.
+		let cls = classText(self).trim!
 
 		if self.dehydrate
 			cls = (cls ? ('_ssr_ ' + cls) : '_ssr_')
@@ -1689,14 +2058,21 @@ export class Element < Node
 
 		let adoptable = out.adoptable
 		let adoptId = 0
+		# the classes that the call site gave the root component of the HTML
+		let site = ''
 		if adoptable
 			out.ids = 0 if out.depth == 0
-			if self.__slots
+			site = String(self.flags$ext or '').trim! if out.depth == 0 and self.dehydrate
+			# the number of a component with slot content or with references
+			# that its render reads before their place
+			if #refsBeforePlace
+				adoptId = ++out.ids
+			elif self.__slots
 				for own name,slot of self.__slots
 					if slot and slot.parentNode
 						adoptId = ++out.ids
-						(out.slotIds ||= new Map).set(self,adoptId)
 						break
+			(out.adoptIds ||= new Map).set(self,adoptId) if adoptId
 
 		if nativeType
 			out.html += "<{nativeType} is='{typ}'"
@@ -1706,11 +2082,21 @@ export class Element < Node
 
 		out.html += ' id="' + escapeAttributeValue(idattr) + '"' if idattr
 		out.html += ' class="' + escapeAttributeValue(cls) + '"' if cls
+		out.addNames(typ,cls) if out.classes
 		let hash = null
 		if adoptable
 			out.html += ' data-ssr="' + adoptId + '"' if adoptId
-			if #innerHTML
-				# `imba.adopt` keeps this content when the browser sets a value with the same hash
+			# `imba.adopt` gives these classes to the root again
+			out.html += ' data-ssr-c="' + escapeAttributeValue(site) + '"' if site
+			# a reference element that the render of its owner reads before its place
+			let ownerId = #refOwner ? out.adoptIds..get(#refOwner) : 0
+			out.html += ' data-ssr-ref="' + ownerId + '"' if ownerId
+			# `imba.adopt` keeps this content when the browser sets content with
+			# the same hash of its source (`renderHTML`) or of its HTML
+			if #htmlSource
+				hash = #htmlSource
+				out.html += ' data-ssr-s="' + hash + '"'
+			elif #innerHTML
 				hash = hashString(String(#innerHTML))
 				out.html += ' data-ssr-h="' + hash + '"'
 
@@ -1721,6 +2107,7 @@ export class Element < Node
 		if style
 			let rules = styleText(self)
 			out.html += ' style="' + escapeAttributeValue(rules) + '"' if rules or HAS_OWN.call(attrs,'style')
+		out.addVars(styleText(self)) if out.vars
 
 		out.html += '>'
 		return if voidElements[typ]
@@ -1803,7 +2190,15 @@ export class Element < Node
 		let ns = flags$ns
 		self.className = ns ? (ns + (flags$ext = str)) : (flags$ext = str)
 		return
-	
+
+	# The class that `flag$` of a component writes. In the browser, an
+	# adoption can hold it (see `#class` in `core.web.imba`).
+	get #class
+		self.className
+
+	set #class value
+		self.className = value
+
 	def flagIf$
 		self
 
@@ -1835,6 +2230,18 @@ export class Element < Node
 			value = value === 'true' if getter and typeof getter.call(this) == 'boolean'
 		self[key] = value
 		return
+
+	# Returns yes if this element is a native element that implements one of the
+	# DOM interfaces `names`, such as 'HTMLAnchorElement HTMLAreaElement'. An element
+	# of a tag class, such as a component, gives no: a dynamic tag then sets a
+	# property, as a static tag of a tag class does. The constructor of a tag
+	# class sets `__F`.
+	def implements$ names
+		return no if __F !== undefined
+		let classes = INTERFACE_LISTS[names] ||= names.split(' ').map(do(name) interfaceClass(name)).filter(do(cls) cls)
+		for cls in classes
+			return yes if self isa cls
+		return no
 
 	# Sets the attribute `name`. `null` and `undefined` remove it.
 	def setAttr$ name, value
@@ -1919,8 +2326,9 @@ export class HTMLElement < Element
 		self.textContent
 
 	# Sets the text, with a `br` element for each line break, as in the browser.
+	# `null` gives an empty text and `undefined` gives "undefined".
 	set innerText value
-		let parts = (value == null ? '' : String(value)).split(/\r\n|\r|\n/)
+		let parts = (value === null ? '' : String(value)).split(/\r\n|\r|\n/)
 		#clearChildren!
 		for part,i in parts
 			self.appendChild(doc.createElement('br')) if i > 0
@@ -2065,7 +2473,18 @@ export class HTMLInputElement < HTMLElement
 		else
 			INPUT_VALUE.set.call(self,value)
 
+	# A copy keeps the value and the checked and indeterminate states, as in the browser.
+	def #cloneState copy
+		super
+		copyStates(self,copy,['value','checked','indeterminate'])
+
 export class HTMLTextAreaElement < HTMLElement
+
+	# A copy keeps the value, as in the browser.
+	def #cloneState copy
+		super
+		copyStates(self,copy,['value'])
+
 export class HTMLButtonElement < HTMLElement
 
 export class HTMLOptionElement < HTMLElement
@@ -2136,6 +2555,13 @@ export class HTMLOptionElement < HTMLElement
 			writeAttributes(self,out,idattr,style,'selected')
 			out.html += ' selected=""' if want
 		return
+
+export class HTMLMediaElement < HTMLElement
+
+	# The server plays no media, so a media element stays paused, as in the
+	# browser before it plays.
+	get paused
+		yes
 
 export class HTMLScriptElement < HTMLElement
 
@@ -2292,6 +2718,9 @@ export class SVGElement < Element
 		deleteAttribute(self,String(name))
 		return
 
+	def toggleAttribute name, force
+		toggleStoredAttribute(self,checkedAttributeName(name,no),force)
+
 	def set$ key,value
 		let cache = descriptorCache[#elementName] ||= {}
 		let desc = getDescriptor(this,key,cache)
@@ -2301,6 +2730,17 @@ export class SVGElement < Element
 		else
 			self[key] = value
 		return
+
+# The nonce is the value of the nonce attribute, until code sets the nonce, as in
+# the browser. It is enumerable, as an IDL property is.
+const NONCE = {
+	get: do nonceOf(this)
+	set: do(value) (this[STATE] ||= {}).nonce = String(value)
+	enumerable: yes
+	configurable: yes
+}
+Object.defineProperty(HTMLElement.prototype,'nonce',NONCE)
+Object.defineProperty(SVGElement.prototype,'nonce',NONCE)
 
 export class SVGGraphicsElement < SVGElement
 
@@ -2326,6 +2766,7 @@ Object.assign(SERVER_CLASSES,{
 	HTMLTextAreaElement: HTMLTextAreaElement
 	HTMLButtonElement: HTMLButtonElement
 	HTMLOptionElement: HTMLOptionElement
+	HTMLMediaElement: HTMLMediaElement
 	HTMLScriptElement: HTMLScriptElement
 	HTMLStyleElement: HTMLStyleElement
 	HTMLLinkElement: HTMLLinkElement
@@ -2343,9 +2784,24 @@ interfaceClass('SVGElement')
 # `up` as its parent in the render tree. `place` is the node that a detached
 # element is placed under.
 export def getReference owner, name, up, place
+	let before = owner.hasOwnProperty(name)
 	let el = owner[name]
+	if before and el.##up === undefined
+		# The render read the reference before its first place. An adoptable
+		# write marks the element with the number of `owner`, so that the
+		# browser can take the server element at that read. In a later render,
+		# the element has its parent from the earlier place.
+		el.#refOwner = owner
+		owner.#refsBeforePlace = yes
 	el.##up = up
 	return el
+
+export def getReferencePlace owner, name
+	null
+
+# Calls `fn`, which renders a view and returns its root, and returns that root.
+export def unit fn
+	fn!
 
 export def createElement name, parent, flags, text
 	# struggling with this thing here
@@ -2460,7 +2916,8 @@ example to wait for a socket), the next slice also waits for it. With
 `adoptable: yes`, the HTML has the adoption marks, as in `writeHTML`. The
 chunks together are the HTML that `writeHTML` gives with the same option, when
 no render uses state that a later render changes. Returns {slices, longest,
-first, total} in ms.
+first, total, names}: the times in ms, and the names of the HTML as `writeHTML`
+gives them.
 ###
 export def renderStream create, write, o = {}
 	let budget = o.budget ?? 5
@@ -2468,6 +2925,7 @@ export def renderStream create, write, o = {}
 	let deferred = new Set
 	let out = new HTMLWriter
 	out.adoptable = !!o.adoptable
+	out.collect!
 	out.deferred = deferred
 	out.frames = []
 	let t0 = global.performance.now!
@@ -2548,7 +3006,7 @@ export def renderStream create, write, o = {}
 			await waiting
 	finally
 		endSlice!
-	return {slices: slices, longest: longest, first: first, total: global.performance.now! - t0}
+	return {slices: slices, longest: longest, first: first, total: global.performance.now! - t0, names: out.names}
 
 global.#dom = {
 	Location: Location

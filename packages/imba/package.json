@@ -68,6 +68,7 @@
     "./adopt": {
       "imba": "./src/imba/adopt.imba"
     },
+    "./stages": "./src/imba/stages.mjs",
     "./colors": {
       "tsimba": "./src/utils/colors.imba.ts",
       "imba": "./src/utils/colors.imba",
