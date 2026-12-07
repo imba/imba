@@ -99,10 +99,9 @@ Put the `data-imba-adopt` attribute on the `<html>` element of each page that th
 | Option | Value |
 |--------|-------|
 | `props` | Values to set on `el` before the render. |
-| `budget` | Milliseconds of work in one task. Child components that do not fit wait for a later task. Their server nodes stay as they are until then. Each later task renders at least one of them. |
 | `dev` | `yes`: describe each repair in the `report` of the result. |
 | `schedule` | The default `yes` makes `el` render again after events and `imba.commit`, as `imba.mount` does. `no` stops that. |
-| `done` | A function that the adoption calls one time, when no part waits. |
+| `done` | A function that the adoption calls one time, at its end. |
 
 `done` gets the result of the adoption: `{claimed, created, repaired, report}`. These are the counts since the `adopt` call:
 
@@ -111,7 +110,7 @@ Put the `data-imba-adopt` attribute on the `<html>` element of each page that th
 - `repaired`: the repairs.
 - `report`: with `dev`, a description of each repair.
 
-When no part waits after the first render, `done` runs before `adopt` returns. With a `budget`, it runs after the last part renders.
+`done` runs before `adopt` returns.
 
 ```imba client.imba
 def adopted result
@@ -149,7 +148,6 @@ If your app loads the full stylesheet in another way, start the adoption only af
 The server HTML has no event handlers. A click before `adopt` takes its component does nothing. Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses also stays. After the components mount, the adoption sends an `input` event to each changed field, and also a `change` event to a checkbox, a radio button or a select. So the `bind` and the handlers of the field get the change.
 
 - Keep the browser entry small, so that the adoption starts soon.
-- With a `budget`, a part that waits for a later task has no event handlers until it renders.
 - An app that must keep early clicks can record them with a small inline script, and send them again after the adoption.
 
 ## Routes
