@@ -108,22 +108,6 @@ export default class Bundle < Component
 	get sourcemap?
 		o.sourcemap ?? program.sourcemap ?? no
 
-	# The time budget in ms of one stage of the module evaluation (option
-	# `stages`: yes gives 8 ms, a number gives that budget), or null.
-	get stageBudget
-		let value = o.stages
-		return null if value == null or value === no
-		return 8 if value === yes
-		let ms = Number(value)
-		ms >= 0 ? ms : null
-
-	# Yes when the browser evaluates the modules of this bundle in stages, with
-	# a check at the start of each chunk and of each Imba module
-	# (src/imba/stages.mjs). Each check is a top-level await. Without code
-	# splitting, esbuild cannot bundle a dynamic import of a module with one.
-	get stages?
-		stageBudget != null and web? and !!esoptions.splitting
-
 	get dev?
 		program.mode == 'development'
 
@@ -487,17 +471,6 @@ export default class Bundle < Component
 			# bundle imports it.
 			esoptions.banner.js += '\nimport { createRequire as $require$ } from "module"; let require = $require$(import.meta.url);'
 
-		if stages?
-			defines["globalThis.IMBA_STAGE_BUDGET"] = String(stageBudget)
-			imbaoptions.stages = yes
-			# The check at the start of each chunk. The browser can start a chunk
-			# while a chunk that it does not import waits in a pause. The check waits
-			# until that pause ends, so that the chunks run in their order. Before
-			# the first Imba module runs, no chunk can be in a pause.
-			esoptions.banner.js += '\n{const s=globalThis[Symbol.for("imba.stages")];if(s&&s.mustPause())await s.pause()}'
-		elif stageBudget != null and web? and esm?
-			log.warn "the option stages needs code splitting - the modules of this bundle run in one stage"
-
 		if program.dotvars
 			# In this initial implementation we are all vars from env file directly into the build script
 			for own name,value of program.dotvars
@@ -588,7 +561,6 @@ export default class Bundle < Component
 		let runtimeDir = nodeweb? ? nfs.realpathSync(imbaDir) + np.sep : null
 		let runtimeFile? = do(f) !!runtimeDir and typeof f == 'string' and f.indexOf(runtimeDir) == 0
 		let runtimeOptions = nodeweb? ? Object.assign({},imbaoptions,platform: 'node') : imbaoptions
-		let entryFile? = do(file) entryPoints.some(do(entry) fs.lookup(entry) == file)
 
 		let toAssetJS = do(object)
 			let json = JSON.stringify(object)
@@ -750,7 +722,6 @@ export default class Bundle < Component
 				'spec': 'src/utils/spec.imba'
 				'runtime': 'src/imba/runtime.mjs'
 				'adopt': 'src/imba/adopt.imba'
-				'stages': 'src/imba/stages.mjs'
 			}
 
 			if web? and esm? and run? and process.env.WEBCONTAINER and rel == 'runtime'
@@ -1094,12 +1065,7 @@ export default class Bundle < Component
 				return res or {loader: 'css', contents: ""}
 
 			let t = Date.now!
-			let opts = runtimeFile?(path) ? runtimeOptions : imbaoptions
-			# With stages, the compiler warns for top-level code that schedules work.
-			# The top level of an entry runs after all its imports, so it can do so.
-			if stages? and entryFile?(src)
-				opts = Object.assign({},opts,stages: no)
-			let res = await src.compile(opts,self)
+			let res = await src.compile((runtimeFile?(path) ? runtimeOptions : imbaoptions),self)
 
 			if res.css
 				let style = SourceMapper.strip(res.css or "")
@@ -1113,20 +1079,10 @@ export default class Bundle < Component
 
 			let incStyles = res.css or o.format == 'css'
 			let inc = incStyles ? "\nimport '_styles_';" : ""
-			let js = SourceMapper.strip(res.js or "")
-
-			if stages?
-				# The check before the code of the module (src/imba/stages.mjs). It goes
-				# on the first line, and the import at the end, so that no line moves.
-				let at = minify? ? '' : JSON.stringify(src.rel)
-				let check = "if(imba_mustPause())await imba_pause({at});"
-				let nl = js.startsWith('#!') ? (js.indexOf('\n') + 1 or js.length) : 0
-				js = js.slice(0,nl) + check + js.slice(nl)
-				inc += '\nimport {mustPause as imba_mustPause, pause as imba_pause} from "imba/stages";'
 
 			let cached = res[self] ||= {
 				loader: 'js',
-				contents: js + (inc)
+				contents: SourceMapper.strip(res.js or "") + (inc)
 				errors: (res.errors or []).map(do diagnosticToESB($1,file: src.abs, namespace: namespace))
 				warnings: (res.warnings or []).map(do diagnosticToESB($1,file: src.abs, namespace: namespace))
 				resolveDir: src.absdir,
