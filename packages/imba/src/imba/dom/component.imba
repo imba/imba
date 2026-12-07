@@ -33,11 +33,11 @@ def watchServerEvents
 	return
 
 # Warns one time when the target of the event `e` is in a server component
-# that no `adopt` call took, and no adoption waits.
+# that no `adopt` call took.
 def checkServerEvent e
 	let t = e.target
 	let el = t and t.closest ? t.closest('._ssr_') : null
-	return if !el or claim.deferred..length
+	return if !el
 	for type in SERVER_EVENTS
 		global.window.removeEventListener(type,checkServerEvent,{capture: yes})
 	console.warn("Imba: a {e.type} event reached the server component <{el.localName}>, which no adopt call took. Its event handlers do not run before adopt of imba/adopt takes it.",el)
@@ -312,11 +312,6 @@ export class Component < HTMLElement
 		self
 
 	def #afterVisit
-		# During an adoption, the first render of a component can wait for a later
-		# task, also when a render outside the adoption reaches the component. A
-		# suspended component renders at `unsuspend` and does not wait.
-		if (claim.depth or claim.waiting) and ##claimAt !== undefined and !(__F & ($EL_RENDERED$ | $EL_SUSPENDED$)) and claim.defer(self)
-			return
 		visit()
 		##visitContext = null if ##visitContext
 

@@ -557,12 +557,6 @@ export def getReference owner, name, up, place
 export def getReferencePlace owner, name
 	claim.depth ? claim.referencePlace(owner,name) : null
 
-# Calls `fn`, which renders a view and returns its root, and returns that
-# root. During an adoption past its time budget, the unit can return the
-# server element of the root instead and call `fn` in a later task.
-export def unit fn
-	(claim.depth or claim.waiting) ? claim.unit(fn) : fn!
-
 # `place` is the node that a detached element (an `if` branch, a keyed list
 # item, a tag that a method returns) is placed under.
 export def createElement name, parent, flags, text, place

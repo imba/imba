@@ -270,7 +270,7 @@ adopt(document.querySelector('app-root'), props: {data: data}, done: do(r) conso
 - Only the `adoptable` option of `writeHTML` writes the adoption marks. `String(node)` does not write them, and `global.imba.adoptable` has no effect.
 - `<html data-imba-adopt>` is required (Imba reads only its presence). Without it, the hydrator renders each server component again with no props and removes its server content.
 - Give `adopt` the same data as the server render, as `props`. Component state starts from its defaults in the browser, so the server render must use the same defaults.
-- `done` gets `{claimed, created, repaired, report}` (counts since the call; `report` only with `dev: yes`). With `budget`, child components render in later tasks, and `done` runs after the last one.
+- `done` gets `{claimed, created, repaired, report}` (counts since the call; `report` only with `dev: yes`). It runs before `adopt` returns.
 - `String(<style src='./app.imba'>)` and `String(<script type='module' src='./client.imba'>)` on the server give the elements with the URLs of the build.
 
 ## Teleport & Global
