@@ -61,7 +61,7 @@ const server = http.createServer do(req,res)
 imba.serve server.listen(3000)
 ```
 
-`imba.writeHTML(node)` gives an object `{html, names}`. The HTML is the same text as `String(node)`. `names` has the names that the CSS rules of the page can need (see [Page CSS](#page-css)). With `adoptable: yes`, the HTML also has the marks that `adopt` reads in the browser: the number of each component that has slot content (`data-ssr`), the start of each slot, and a comment between two texts. Use the option only for HTML that the browser adopts.
+`imba.writeHTML(node)` gives an object `{html, names}`. For an element, the HTML is the same text as `String(node)`. `names` has the names that the CSS rules of the page can need (see [Page CSS](#page-css)). With `adoptable: yes`, the HTML also has the marks that `adopt` reads in the browser, such as `data-ssr` on components with slot content, the start of each slot, and a comment between two texts. Use the option only for HTML that the browser adopts.
 
 The server writes the HTML document itself:
 
@@ -143,7 +143,7 @@ The browser runs the module script only after the stylesheet of the `<style src>
 
 If your app loads the full stylesheet in another way, start the adoption only after the stylesheet loads. A part that renders before that has no CSS.
 
-The compiler makes the CSS class names of a file from the name and version of its package and the path of the file in that package. So each build of the same source gives the same class names. A server bundle and a browser bundle agree also when two `imba` processes build them. A file outside a package with a name gets its class names from its full path, so they are the same only in the same folder.
+Imba makes the CSS class names of a file from the name and version of its package and the path of the file in that package. So each build of the same source gives the same class names. A server bundle and a browser bundle agree also when two `imba` processes build them. A file outside a package with a name gets its class names from its full path, so they are the same only in the same folder.
 
 ## Page CSS
 
@@ -156,8 +156,8 @@ import sheet from '*?css'
 
 def page data
 	let app = imba.writeHTML(<app-root data=data>, adoptable: yes)
-	let css = sheet.rulesFor(app.names)
-	# write css into a <style> element of the head, before app.html
+	let styles = sheet.rulesFor(app.names)
+	# write styles into a <style> element of the head, before app.html
 ```
 
 `names` is `{classes, tags, vars}`, as `writeHTML` gives it:
@@ -168,20 +168,19 @@ def page data
 
 The names include the elements that an `innerHTML` value adds, but not the text of scripts and comments. Add to `names` the classes that a script sets before the first paint, because they are not in the HTML.
 
-A rule is in the result when the HTML has all the class names and tag names of one of its selectors. The arguments of `:not()`, `:is()`, `:where()` and `:has()`, attribute selectors and pseudo-elements add no names. Thus the result can have rules that do not match, but it has each rule that matches. A rule comes with only the selectors that the HTML can match. The result also has:
+A rule is in the result when the HTML has all the class names and tag names of one of its selectors. The arguments of `:not()`, `:is()`, `:where()` and `:has()`, attribute selectors and pseudo-elements add no names. Thus the result can have rules that do not match, but it has each rule that matches. A rule comes inside its `@media`, `@supports`, `@container` and `@layer` blocks, with only the selectors that the HTML can match. The result also has:
 
-- the at-rules, such as `@font-face`
-- the rules that need no class name and no tag name with a dash, such as `:root` and `html`
-- the `@keyframes` rules that its rules use
-- only the custom properties that its rules or the HTML use
+- the rules that need no class name and no tag name with a dash, such as `:root` and `html`, and the rules with CSS nesting
+- the `@keyframes`, `@font-face` and `@property` rules that its rules or the HTML use, and the other at-rules, such as `@import` and `@page`
+- only the custom properties that its rules, their at-rule conditions, or the HTML use
 
-For a part of the page that comes later, `sheet.rulesFor(names, page: pageNames)` gives only the rules that `names` and `pageNames` need together and that `pageNames` alone does not need.
+For a part of the page that comes later, `sheet.rulesFor(names, page: pageNames)` gives only the rules, selectors and custom properties that `names` and `pageNames` need together and that `pageNames` alone does not need.
 
 The page must also load the full stylesheet after its `<style>` elements. Until the full stylesheet loads, an element of a later part can show a different style when a new rule and a rule of the page set the same property with the same specificity. Start the adoption only after the full stylesheet loads (see [Styles](#styles)).
 
 ## Events before the adoption
 
-The server HTML has no event handlers. A click before `adopt` takes its component does nothing. Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses also stays. After the components mount, the adoption sends an `input` event to each changed field, and also a `change` event to a checkbox, a radio button or a select. So the `bind` and the handlers of the field get the change.
+The server HTML has no event handlers. A click before `adopt` takes its component runs no event handler. Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses, and the open state of a `<details>` element that the person opens or closes, also stay. After the components mount, the adoption sends an `input` event to each changed field, a `change` event to a changed checkbox, radio button or select, and a `toggle` event to a changed `<details>` element. So the `bind` and the handlers of the control get the change.
 
 - Keep the browser entry small, so that the adoption starts soon.
 - An app that must keep early clicks can record them with a small inline script, and send them again after the adoption.
@@ -198,14 +197,14 @@ On node, Imba renders into a server DOM. The server DOM makes elements and write
 
 ### Globals
 
-- In code that Imba compiles for node, `window` is the window of the server DOM, and `document` is the document of the current render. `window.location` is the location of that document. In a request of `imba.serve`, that is the URL of the request. Node has no global `location`, so read it as `window.location`.
+- In Imba code compiled for `node` or [`nodeweb`](#render-a-browser-app-on-node), `window` is the window of the server DOM, and `document` is the document of the current render. `window.location` is the location of that document. In a request of `imba.serve`, that is the URL of the request. Node has no global `location`, and Imba does not rewrite bare `location`, so read it as `window.location`.
 - The window has no other fields. If your code needs more of them, for example `matchMedia`, add them to `imba.window`.
 - After the module `imba` loads, the DOM classes are globals: `Node`, `Text`, `Comment`, `Element`, `DocumentFragment`, `ShadowRoot`, the event classes, `DOMPoint`, `DOMRect`, and the class of each element interface, such as `HTMLElement`, `HTMLAnchorElement` and `SVGSVGElement`. Code that extends these classes (`extend class HTMLElement`) also loads on node, and its extensions apply to the server elements. A global that exists already does not change: `Event` and `CustomEvent` stay the classes of Node.
 - The global `imba` object exists on the server too.
 
 ### Lifecycle
 
-- `render` runs on the server. `mount` and `rendered` run only in the browser. Code that reads the layout, measures elements or sets the focus goes in `mount` or `rendered`. Code that changes the server HTML of a component goes in `render`.
+- `build`, `setup` and `render` run on the server. `awaken`, `mount`, `unmount` and `rendered` run only in the browser. Code that reads the layout, measures elements or sets the focus goes in `mount` or `rendered`. Code that changes the server HTML of a component goes in `render`.
 - `dehydrate` runs on the server, before the server writes the HTML of a component.
 - The server writes the class `_ssr_` on each component. The browser removes this class when the component renders the first time.
 
@@ -231,10 +230,10 @@ Use element references (`<div$name>`) or the data of the component in place of a
 ### Elements and attributes
 
 - The compiler looks up each attribute of a native element in the DOM attribute table. A name of the table sets its content attribute, in the browser and on the server, for example `<td colspan=2>`. A name outside the table is a property. Use `html:name=` to write a raw attribute.
-- `null` and `undefined` remove an attribute.
-- A property assignment writes the same attribute as in the browser. For example, `disabled = yes` writes the `disabled` attribute, and the `value` of an input writes its `value` attribute.
+- In a tag, `null` and `undefined` remove an attribute.
+- A property assignment reflects into the same attribute as in the browser, for example `disabled = yes` writes the `disabled` attribute. For form state such as the `value` and `checked` properties of an `<input>`, the server also writes the matching attribute (`value`, `checked`) so that the HTML parser starts the control with the same state.
 - A select keeps its selection, as in the browser. The server writes the `selected` attribute on the options that make the HTML parser select the same options.
-- An IDL state that no attribute shows has the value of a new browser element. For example, a `<video>` or `<audio>` element is paused.
+- A DOM property whose state no attribute shows has the value of a new browser element. For example, a `<video>` or `<audio>` element starts with `paused` set to `yes`.
 - `isConnected` gives `false` for a server node, because the server document holds no nodes.
 - The server has no HTML parser. The tree members, such as `children`, do not see the nodes of an `innerHTML` value.
 
@@ -242,7 +241,7 @@ Use element references (`<div$name>`) or the data of the component in place of a
 
 The server escapes the text of a `script` or `style` element, so that the text cannot end the element early:
 
-- In script text, the `<` of `</script` and `<!--` becomes `<`. In a JavaScript or JSON string, `<` is `<`, so the value that the script reads does not change.
+- In script text, the `<` of `</script` and `<!--` becomes `\u003C`. In a JavaScript or JSON string, `\u003C` is `<`, so the value that the script reads does not change.
 - In style text, `</style` becomes `<\/style`. In CSS, `\/` is `/`.
 
 A value that you set with `innerHTML` is written with no change. Make sure that it cannot end the element.
@@ -271,10 +270,11 @@ The chunks together are the HTML that `writeHTML` gives with the same option, wh
 
 ## HTML from a source
 
-`el.renderHTML(source, render, id)` sets the content of `el` to the HTML that `render(source)` returns, for example the HTML of a markdown text. `id` names the render function and its options.
+`el.renderHTML(source, render, id)` sets the content of `el` to the HTML that `render(source)` returns, for example the HTML of a markdown text. `id` (optional, default `''`) names the render function and its options.
 
 ```imba
-# markdownToHTML is a function of your app that gives the HTML of a markdown text
+import {markdownToHTML} from './markdown'
+
 extend class Element
 	set markdown value
 		if #markdown =? value
@@ -289,7 +289,7 @@ When the page can be adopted, the server writes the hash of `source` and `id` in
 
 - The server and the browser must give the same HTML for the same source and `id`.
 - To change the nodes of the content, for example the `target` of the links, do it after the call. Then the change also applies to the server nodes.
-- Content that `innerHTML=` sets gets the hash of its HTML in `data-ssr-h`.
+- When the page can be adopted, content that `innerHTML=` sets gets the hash of its HTML in `data-ssr-h`. When `adopt` sees the same hash, the server nodes stay.
 
 ## Render a browser app on node
 
@@ -300,13 +300,13 @@ imba build --platform nodeweb app.imba
 imba run --platform nodeweb app.imba
 ```
 
-You can also import a nodeweb bundle from a server bundle: `import render from './render.imba?nodeweb'`. A preset with `extends: 'nodeweb'` in `imbaconfig.json` also gives a nodeweb build. The output is an ES module for node.
+You can also import a nodeweb bundle from a server bundle: `import render from './render.imba?nodeweb'`. The import gives an asset object whose `path` is the built ES module on disk. A preset with `extends: 'nodeweb'` in `imbaconfig.json` also gives a nodeweb build. The output is an ES module for node.
 
 In a nodeweb build:
 
 - The code has the flags of a browser build: `$web$` and `$browser$` are `yes`, `$node$` and `$nodeish$` are `no`.
 - A file takes its `.nodeweb.imba` variant first, then `.web.imba`, then `.node.imba`, then the file itself.
-- `imba` is the node runtime with the server DOM, and `window` is the window of the server DOM.
+- `imba` is the node runtime with the server DOM. `window` is the window of the server DOM, and `document` is the document of the current render.
 - Env values follow the rule of a browser build, so that the server and the browser get the same values. `process.env` is an empty object, and the values from `.env` get into the bundle. A value with a secret name, such as `APP_SECRET_KEY`, gets `undefined`, as in a browser build.
 - Packages are bundled. They resolve with the node conditions of `exports`, so a package with only a `browser` export does not resolve. An import with `?external` and the packages in the `external` list of the preset stay external. `imba build` also keeps the peer dependencies of the project external. To add packages to the `external` list, write `+` before each name:
 
@@ -316,7 +316,7 @@ In a nodeweb build:
 
 The bundle is one file by default, so its modules run in the order of their imports. Set `splitting: true` in the options of a nodeweb bundle to load each dynamic import as a chunk, as in a browser. With chunks, a module of the entry can run after the modules of a shared chunk, even when the entry imports it first. So if the first import of an entry sets globals that other modules read when they load, import only that module in the entry, and load the other modules with `await import(…)`. Then the modules run in the same order with chunks and in one file.
 
-A dotted flag of the `imba` command can set `false`, `null` or `undefined`. For example, `--nodeweb.splitting false` turns off the chunks that `imbaconfig.json` turns on.
+A dotted flag of the `imba` command overrides a preset option from `imbaconfig.json`, and parses `true`, `false`, `null` and `undefined` as those values. For example, `--nodeweb.splitting false` turns off the chunks that `imbaconfig.json` turns on.
 
 A build stops with an error when two bundles write one file with different contents. The error gives the path and the entry points of the two bundles.
 
