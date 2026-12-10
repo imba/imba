@@ -1456,6 +1456,8 @@ Options:
   returns. For an `adopt` call in the render of another adoption, `done` runs
   at the end of the `adopt` call of that adoption, and the counts of each
   adoption have the work of both.
+On a page with the click recorder of `adoptScript`, `adopt` then sends again
+each kept event that has its target in `el`.
 ###
 export def adopt el, o = {}
 	claim.dev = !!o.dev
@@ -1485,7 +1487,29 @@ export def adopt el, o = {}
 		let done = o.done
 		claim.done.push(do done(claimResult(start)))
 	claimDone!
+	claimSendKept(el)
 	return el
+
+# Sends again the events that the click recorder of the page kept (see
+# `adoptScript`) when an adopted element has their target. Adds the element
+# `el` to `imba.taps.roots`: the recorder keeps no event in such an element.
+# An adoption in the render of another adoption sends no event: the outer
+# adoption sends the events of both. An event whose target is not in the
+# document is dropped. Other events stay for a later adoption.
+def claimSendKept el
+	let taps = global.imba.taps
+	return unless taps
+	taps.roots.push(el)
+	return if claim.depth or !taps.length
+	let list = taps.splice(0,taps.length)
+	for e in list
+		let target = e.target
+		continue unless target.isConnected
+		if taps.roots.some(do $1.contains(target))
+			target.dispatchEvent(new e.constructor(e.type,e))
+		else
+			taps.push(e)
+	return
 
 # The fields of the adoption state and the claim functions that the DOM
 # functions call. Each field has an assignment of its own: in V8,

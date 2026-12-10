@@ -13,6 +13,7 @@ import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString,sourceHash} from './hash'
 import {nestingCheck,reportInvalidNesting} from './nesting'
+export {adoptScript} from './taps'
 
 const manifest = {}
 
