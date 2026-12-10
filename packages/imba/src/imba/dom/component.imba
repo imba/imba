@@ -24,22 +24,25 @@ let serverWatch = no
 let gateWarned = no
 
 # Development builds only: checks the target of each event in `SERVER_EVENTS`
-# with `checkServerEvent`, while the page has server components.
+# with `checkServerEvent`, while the page has server components. The check
+# runs after the listeners of the document, so it sees the events that the
+# click recorder of the page keeps (see `adoptScript`).
 def watchServerEvents
 	return if serverWatch
 	serverWatch = yes
 	for type in SERVER_EVENTS
-		global.window.addEventListener(type,checkServerEvent,{capture: yes, passive: yes})
+		global.window.addEventListener(type,checkServerEvent,{passive: yes})
 	return
 
 # Warns one time when the target of the event `e` is in a server component
-# that no `adopt` call took.
+# that no `adopt` call took. An event that the click recorder keeps does not
+# warn: `adopt` sends it again.
 def checkServerEvent e
 	let t = e.target
 	let el = t and t.closest ? t.closest('._ssr_') : null
-	return if !el
+	return if !el or global.imba.taps..includes(e)
 	for type in SERVER_EVENTS
-		global.window.removeEventListener(type,checkServerEvent,{capture: yes})
+		global.window.removeEventListener(type,checkServerEvent)
 	console.warn("Imba: a {e.type} event reached the server component <{el.localName}>, which no adopt call took. Its event handlers do not run before adopt of imba/adopt takes it.",el)
 	return
 

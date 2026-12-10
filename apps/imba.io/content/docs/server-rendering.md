@@ -47,7 +47,7 @@ def page data
 	return [
 		'<!doctype html>'
 		'<html data-imba-adopt>'
-		'<head><meta charset="utf-8">' + ASSETS + '</head>'
+		'<head><meta charset="utf-8"><script>' + imba.adoptScript! + '</script>' + ASSETS + '</head>'
 		'<body>' + app.html
 		'<script type="application/json" id="app-data">' + scriptJSON(data) + '</script>'
 		'</body></html>'
@@ -66,6 +66,7 @@ imba.serve server.listen(3000)
 The server writes the HTML document itself:
 
 - The `<style src>` and `<script src>` elements give the URLs of the build. Write their HTML into the head. The script is a module, so it does not stop the HTML.
+- `imba.adoptScript!` gives the code of the click recorder (see [Events before the adoption](#events-before-the-adoption)). Write it into the head, before the server HTML.
 - Imba does not send data to the browser. Write the data of the render into the page, for example as JSON in a script element. Replace each `<` in the JSON, so that the data cannot end the script element.
 
 ## Adopt in the browser
@@ -180,10 +181,20 @@ The page must also load the full stylesheet after its `<style>` elements. Until 
 
 ## Events before the adoption
 
-The server HTML has no event handlers. A click before `adopt` takes its component runs no event handler. Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses, and the open state of a `<details>` element that the person opens or closes, also stay. After the components mount, the adoption sends an `input` event to each changed field, a `change` event to a changed checkbox, radio button or select, and a `toggle` event to a changed `<details>` element. So the `bind` and the handlers of the control get the change.
+The server HTML has no event handlers. The event handlers of a component do not run before `adopt` takes the component.
 
-- Keep the browser entry small, so that the adoption starts soon.
-- An app that must keep early clicks can record them with a small inline script, and send them again after the adoption.
+`imba.adoptScript(options)` gives the code of a click recorder (about 1 KB) for the head of the page. Before the adoption, the recorder keeps each click and each Enter key on a server component, and stops its default action. When `adopt` takes the component, it sends each kept event again to the same element, after the components mount and after `done`. So the event handlers of the component get the click of a person who did not wait for the script. The adoption drops an event whose element it removed. A click on the element of the last kept click replaces that click: a person who gets no answer taps again, and the second click on a toggle closes it again.
+
+The recorder keeps no click on which the browser acts: a click on a link, a `<summary>`, a `<label>` or a form field, on a button that opens a popover or a dialog, and on a button that sends a form that has an `action`. It keeps the Enter key only on an element that is not a link, a button or a form field: for a link or a button, the browser makes a click from the Enter key.
+
+- `keep`: a CSS selector of more elements whose clicks the recorder keeps, for example the links that the app opens without a page load. The selector does not apply to a click with a modifier key (Ctrl, Shift, Alt or Meta), so that the browser can open such a link in a new tab.
+
+A sent event is a copy of the kept event: it has the same type, element, keys and position, and `isTrusted` is false.
+
+Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses, and the open state of a `<details>` element that the person opens or closes, also stay. After the components mount, the adoption sends an `input` event to each changed field, a `change` event to a changed checkbox, radio button or select, and a `toggle` event to a changed `<details>` element. So the `bind` and the handlers of the control get the change.
+
+- Keep the browser entry small, so that the adoption starts soon. The recorder stops the default action of a kept click until the adoption.
+- Write the recorder only into a page that calls `adopt`. A page without an adoption does not send the kept events.
 
 ## Routes
 
@@ -324,7 +335,7 @@ A build stops with an error when two bundles write one file with different conte
 
 A development build warns one time in each of these cases:
 
-- The `<html>` element has `data-imba-adopt`, and a `click`, `keydown` or `input` event reaches a server component that no `adopt` call took. Make sure that the app calls `adopt` with the server root, also when an earlier part of the script fails.
+- The `<html>` element has `data-imba-adopt`, and a `click`, `keydown` or `input` event reaches a server component that no `adopt` call took. Make sure that the app calls `adopt` with the server root, also when an earlier part of the script fails. An event that the click recorder keeps does not warn, because `adopt` sends it again.
 - The page loads `imba/adopt`, but the `<html>` element has no `data-imba-adopt` attribute. Add the attribute to the server HTML.
 
 A development build also warns on the server for each element that the HTML parser of the browser puts in another place, because its nesting is not valid HTML. Examples are a `<div>` inside a `<p>`, a `<tr>` directly inside a `<table>`, and an `<a>` inside an `<a>`. For such an element, the browser makes another tree from the server HTML than the render made, and the adoption makes new nodes there. The warning gives the place of the element and what the parser does, one time for each place.
