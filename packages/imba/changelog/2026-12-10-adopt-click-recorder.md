@@ -2,4 +2,6 @@ A page that the browser adopts can now keep the clicks that come before the adop
 
 The recorder keeps no click on which the browser acts: a link, a `<summary>`, a `<label>`, a form field, a button that opens a popover or a dialog, and a button that sends a form with an `action`. The selector `keep` adds elements whose plain clicks the recorder keeps, for example links that the app opens without a page load. The adoption drops a kept event whose element it removed. A click on the element of the last kept click replaces that click, so a second tap on a page that does not answer yet runs one time.
 
+The recorder keeps events only while the `<html>` element has `data-imba-adopt`. A page whose browser entry cannot load removes the attribute, and the browser then acts on the clicks as on a page with no script. A script of the page can read and empty `imba.taps`, for example to load the entry at the first kept click.
+
 The development warning at an event on a server component that no `adopt` call took now runs after the listeners of the document, and it does not warn for an event that the recorder keeps.

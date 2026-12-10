@@ -26,7 +26,7 @@ tag tp-card
 		<form action="/send"> <button.send> "Send"
 		<form> <button.save @click.prevent=tap> "Save"
 
-const COPIES = ['one','two','three','four','five','six','seven','eight']
+const COPIES = ['one','two','three','four','five','six','seven','eight','nine']
 
 export def server
 	let card = writeHTML(<tp-card>,adoptable: yes).html
@@ -142,4 +142,15 @@ test "a kept click stays until an adoption takes its target" do
 	eq taps!.length, 1
 	adopt(cardOf('seven'))
 	eq log, ['tap six','tap seven']
+	eq taps!.length, 0
+
+# A page whose script cannot start removes the attribute, so that the browser
+# acts on the clicks as on a page with no script
+test "the recorder keeps no click while the <html> element has no data-imba-adopt" do
+	let html = global.document.documentElement
+	let card = cardOf('nine')
+	html.removeAttribute('data-imba-adopt')
+	let res = [stopped(card.querySelector('.tap')), stopped(card.querySelector('.go'))]
+	html.setAttribute('data-imba-adopt','')
+	eq res, [no,no]
 	eq taps!.length, 0

@@ -193,8 +193,11 @@ A sent event is a copy of the kept event: it has the same type, element, keys an
 
 Text that a person types into a form field before the adoption stays in the field, also when the component writes the field in `mount`. An option or a box that the person chooses, and the open state of a `<details>` element that the person opens or closes, also stay. After the components mount, the adoption sends an `input` event to each changed field, a `change` event to a changed checkbox, radio button or select, and a `toggle` event to a changed `<details>` element. So the `bind` and the handlers of the control get the change.
 
+The recorder keeps the events in the list `imba.taps`. A script of the page can read the list, for example to load the browser entry at the first kept click, or to show that the control of a kept click waits. It can empty the list, so that `adopt` sends no event that the script cannot use any more.
+
 - Keep the browser entry small, so that the adoption starts soon. The recorder stops the default action of a kept click until the adoption.
 - Write the recorder only into a page that calls `adopt`. A page without an adoption does not send the kept events.
+- The recorder keeps events only while the `<html>` element has `data-imba-adopt`. When the browser entry cannot load, remove the attribute: the browser then acts on the clicks as on a page with no script.
 
 ## Routes
 

@@ -7,9 +7,10 @@
 # The recorder keeps an event in the list `imba.taps` and stops its default
 # action. `adopt` of `imba/adopt` adds each element that it takes to
 # `imba.taps.roots`, and sends the kept events of that element again. The
-# recorder keeps no event in such an element. It keeps an event when the
-# target is in a server component (class `_ssr_`), when no listener before it
-# stopped the default action, and when the event is:
+# recorder keeps no event in such an element. It keeps an event while the
+# `<html>` element has `data-imba-adopt`, when the target is in a server
+# component (class `_ssr_`), when no listener before it stopped the default
+# action, and when the event is:
 #
 # - a click on which the browser does not act. The browser acts on a click on
 #   a link, a summary, a label, a form field, media controls, a button that
@@ -34,7 +35,7 @@ const RECORDER = [
 	'q=m.taps=[];q.roots=[];'
 	'function take(e){'
 	'var t=e.target,i,l;'
-	'if(e.defaultPrevented||!t.closest("._ssr_"))return;'
+	'if(e.defaultPrevented||!d.documentElement.hasAttribute("data-imba-adopt")||!t.closest("._ssr_"))return;'
 	'for(i=0;i<q.roots.length;i++)if(q.roots[i].contains(t))return;'
 	'e.preventDefault();'
 	'l=q[q.length-1];'
