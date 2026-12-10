@@ -7,6 +7,17 @@ const FontFaceRule = /^@font-face\b/i
 const PropertyRule = /^@property\s/i
 # A use of a custom property
 const VarUse = /var\(\s*(--[^\s,)]+)/g
+# The properties whose values can name a @keyframes rule
+const AnimationProp = /^(-\w+-)?animation(-name)?$/i
+# The properties whose values can name the font family of a @font-face rule
+const FontProp = /^font(-family)?$/i
+
+# A pattern that finds each name of `names` as a word in a CSS value, or null
+# when `names` is empty.
+def namePattern names
+	return null unless names.size
+	let words = Array.from(names).map(do $1.replace(/[^\w-]/g,'\\$&'))
+	return new RegExp('(?:^|[\\s:,("\'])(' + words.join('|') + ')(?![\\w-])','g')
 
 ###
 Gives the rule index of a stylesheet: its rules in their order, with the class
@@ -27,8 +38,9 @@ file. The index is a JSON value:
     selectors. The named rules are @keyframes (the name of the animation),
     @font-face (the font family) and @property (the custom property).
   - `uses` is 0, or the names that the rule uses outside of its custom
-    property declarations: custom properties in var(), and the names of the
-    @keyframes and @font-face rules.
+    property declarations: custom properties in var(), the names of the
+    @keyframes rules in an animation, and the font families of the
+    @font-face rules in a font.
   - `parts` is 0, or for a style rule with no nested rules: `open`, the offset
     of its `{`; `selectors`, the [start, end] of each selector when the rule
     has more than one selector with keys; `props`, the [start, end, name, uses]
@@ -50,10 +62,12 @@ class RuleIndexBuilder
 	keyIds = new Map
 	groups = []
 	rules = []
-	# The names of the @keyframes and @font-face rules
-	names = new Set
-	# The [start, end] of the declaration values of each rule with parts, other
-	# than the values of custom properties. addUses reads them.
+	# The names of the @keyframes rules
+	animations = new Set
+	# The font families of the @font-face rules
+	fonts = new Set
+	# The [start, end, property] of the declaration values of each rule with
+	# parts, other than the values of custom properties. addUses reads them.
 	values = new Map
 
 	# The index of `key` in `keys`
@@ -65,24 +79,31 @@ class RuleIndexBuilder
 			keys.push(key)
 		return id
 
-	# Sets the `uses` of each rule and of each custom property declaration.
+	# Sets the `uses` of each rule and of each custom property declaration. The
+	# value of a property other than a custom property uses the name of a
+	# @keyframes rule only in an animation, and the font family of a @font-face
+	# rule only in a font.
 	def addUses text
-		let words = Array.from(names).map(do $1.replace(/[^\w-]/g,'\\$&'))
-		let pattern = words.length ? new RegExp('(?:^|[\\s:,("\'])(' + words.join('|') + ')(?![\\w-])','g') : null
-		let usesIn = do(from,to,list)
+		let animationNames = namePattern(animations)
+		let fontNames = namePattern(fonts)
+		# `prop` is the property of the value, or null for any property
+		let usesIn = do(from,to,list,prop = null)
 			let value = text.slice(from,to)
 			for found of value.matchAll(VarUse)
 				list.add(found[1])
-			if pattern
-				for found of value.matchAll(pattern)
+			if animationNames and (!prop or AnimationProp.test(prop))
+				for found of value.matchAll(animationNames)
+					list.add(found[1])
+			if fontNames and (!prop or FontProp.test(prop))
+				for found of value.matchAll(fontNames)
 					list.add(found[1])
 			return list
 		for rule,r in rules
 			let parts = rule[5]
 			let uses = new Set
 			if parts
-				for [from,to] in values.get(r)
-					usesIn(from,to,uses)
+				for [from,to,prop] in values.get(r)
+					usesIn(from,to,uses,prop)
 				for prop in parts.props
 					let own = usesIn(prop[3],prop[1],new Set)
 					prop[3] = Array.from(own)
@@ -227,10 +248,10 @@ def scanRules text, i, group, index
 		let parts = 0
 		if KeyframesRule.test(prelude)
 			need = prelude.split(/\s+/)[1].replace(/^["']|["']$/g,'')
-			index.names.add(need)
+			index.animations.add(need)
 		elif FontFaceRule.test(prelude)
 			need = fontFamily(text.slice(i + 1,end - 1)) or 0
-			index.names.add(need) if need
+			index.fonts.add(need) if need
 		elif PropertyRule.test(prelude)
 			need = prelude.split(/\s+/)[1]
 		elif prelude[0] != '@' and text.slice(i + 1,end - 1).indexOf('\{') == -1
@@ -263,12 +284,13 @@ def ruleParts text, start, open, end, need, index
 	for [from,to,next] in topLevelRanges(text,open + 1,end - 1,';')
 		let colon = text.indexOf(':',from)
 		continue if colon == -1 or colon >= to
-		if text.slice(from,colon).trim!.startsWith('--')
+		let prop = text.slice(from,colon).trim!
+		if prop.startsWith('--')
 			# the start of the value, which addUses replaces with the uses
-			parts.props.push([from,next,text.slice(from,colon).trim!,colon + 1])
+			parts.props.push([from,next,prop,colon + 1])
 		else
 			parts.bare = no
-			values.push([colon + 1,to])
+			values.push([colon + 1,to,prop])
 	index.values.set(index.rules.length,values)
 	return parts
 
