@@ -13,6 +13,7 @@ import {createRenderContext,renderContext} from './context'
 import {hasExtensionSetter$} from 'imba/runtime'
 import {hashString,sourceHash} from './hash'
 import {nestingCheck,reportInvalidNesting} from './nesting'
+export {adoptScript} from './taps'
 
 const manifest = {}
 
@@ -2798,10 +2799,6 @@ export def getReference owner, name, up, place
 
 export def getReferencePlace owner, name
 	null
-
-# Calls `fn`, which renders a view and returns its root, and returns that root.
-export def unit fn
-	fn!
 
 export def createElement name, parent, flags, text
 	# struggling with this thing here

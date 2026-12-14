@@ -104,6 +104,11 @@ def main
 		assert.deepEqual pick(sheet,['b']), []
 		assert.deepEqual pick(sheet,['b','c']), [sheet[1],sheet[3],sheet[4]]
 
+	await check "a @keyframes or @font-face rule does not come with a rule that has its name in the value of another property" do
+		let sheet = ['@keyframes progress{to{opacity:0}}','@font-face{font-family:Mono;src:url(m.woff2)}','.a{cursor:progress}','.b{content:"Mono"}','.c{animation:progress 1s;font:12px Mono}']
+		assert.deepEqual pick(sheet,['a','b']), [sheet[2],sheet[3]]
+		assert.deepEqual pick(sheet,['c']), [sheet[0],sheet[1],sheet[4]]
+
 	await check "a later part gets only the rules that its names and the page names need together and that the page does not have" do
 		let sheet = [':root{--x:1}','.a{color:red}','.a .b{color:blue}','.c{color:green}','.b{color:gray}']
 		let page = {classes: ['a'], tags: []}

@@ -314,7 +314,7 @@ export class ImbaFile < FileNode
 		# The source id is in the key, so that a new name or version of the
 		# package compiles the file again with its new id.
 		let sourceId = program.cache.getSourceId(abs)
-		let key = "{o.platform}-{o.hmr}-{o.mode}{o.stages ? '-stages' : ''}-{sourceId}"
+		let key = "{o.platform}-{o.hmr}-{o.mode}-{sourceId}"
 		memo(key) do
 			o = Object.assign({
 				platform: o.platform,
@@ -323,7 +323,6 @@ export class ImbaFile < FileNode
 				imbaPath: 'imba'
 				styles: 'extern'
 				hmr: o.hmr
-				stages: !!o.stages
 				bundle: true
 				sourcePath: rel
 				sourceId: sourceId
