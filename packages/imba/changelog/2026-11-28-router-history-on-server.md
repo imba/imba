@@ -1,0 +1,3 @@
+The router now works in a server process. Before, the server history of the router had no states and no `buildState`, so `router.go` and `router.replace` threw an error ("this.history.buildState is not a function"), also when the `setup` of a tag called them during a server render. `router.init` threw a `RangeError`.
+
+The browser and the server now use the same history class. In a server process, the router keeps its states in memory, and `router.state`, `router.states`, `router.go(url)` and `router.replace(url)` work as in the browser. `router.go` with a number (back and forward) still needs the history of a browser.

@@ -65,8 +65,11 @@ def getResizeObserver
 extend class Element
 	def on$resize(chain, context, handler,o)
 		# Are references kept here?
-		let observer = getResizeObserver!
-		observer.observe(this)
+		# The server DOM has no layout, so a server render makes no
+		# ResizeObserver.
+		if $web$
+			let observer = getResizeObserver!
+			observer.observe(this)
 		# oh, should we not remove the listener on unmount?!
 		self.addEventListener('resize',handler,o)
 		return handler

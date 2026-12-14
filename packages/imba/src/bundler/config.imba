@@ -179,7 +179,11 @@ export const defaultConfig = {
 
 		# Browser code that runs on node with the server DOM of Imba, for example
 		# a server render of the client. Packages are bundled; list the packages
-		# that must stay external in `external`.
+		# that must stay external in `external`. The bundle is one file, so its
+		# modules run in the order of their imports. With `splitting: true`, each
+		# dynamic import loads a chunk, as in a browser: a module that fails to
+		# load fails again at each import. But esbuild can then run a shared chunk
+		# before a module that the entry imports first.
 		nodeweb: {
 			extends: 'node'
 			format: 'esm'

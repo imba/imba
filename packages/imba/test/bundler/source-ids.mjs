@@ -12,6 +12,7 @@ import { fileURLToPath } from 'url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const imba = path.resolve(__dirname, '..', '..', 'bin', 'imba')
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'imba-source-ids-')))
+process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }))
 const home = path.join(tmp, 'home')
 fs.mkdirSync(home)
 
@@ -88,8 +89,6 @@ test('a new version of the package gives new class names, also with the cache of
 test('the builds write no file in the home folder', () => {
 	assert.ok(!fs.existsSync(path.join(home, '.imba')), 'the home folder has a .imba folder')
 })
-
-fs.rmSync(tmp, { recursive: true, force: true })
 
 if (failed) {
 	console.error(failed + ' test(s) failed')

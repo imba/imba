@@ -1,9 +1,8 @@
 # Edge cases of the adoption: two server roots of the same tag, a global
-# hook, an error in a render that waits for a later task, fragments, the
-# content of an svg from `src`, an svg attribute with the prefix `xlink`, an
-# attribute that the template does not set, a waiting slot receiver that a
-# render removes, and the static text of `<self>`. Each run adopts its own
-# copy of the server HTML.
+# hook, fragments, the content of an svg from `src`, an svg attribute with the
+# prefix `xlink`, an attribute that the template does not set, a slot receiver
+# that suspends, and the static text of `<self>`. Each run adopts its own copy
+# of the server HTML.
 import {adopt} from 'imba/adopt'
 import {count,startCounting,stopCounting,created,ser,frame,wait,trapErrors,adoptAndWait} from './helpers.imba'
 $node$ import {writeHTML,renderContext} from 'imba'
@@ -11,8 +10,7 @@ $node$ import {writeHTML,renderContext} from 'imba'
 const V = {}
 
 def resetReview
-	V.fail = no
-	V.show = yes
+	V.lazy = no
 	V.sub = []
 	V.list = [1,2]
 	V.icon = {type: 'svg', content: '<path d="M0 0"></path>'}
@@ -23,6 +21,16 @@ tag v-box
 	def render
 		<self> <slot>
 
+tag v-lazybox
+	def setup
+		suspend! if V.lazy
+	def render
+		<self> <slot>
+
+tag v-lazyslot
+	def render
+		<self> <v-lazybox> <b> "hi"
+
 tag v-two
 	def render
 		<self> <v-box> <b> "same"
@@ -32,18 +40,6 @@ tag v-global
 		<self>
 			<p> "page"
 			<global> <b.glob> "hi"
-
-tag v-child
-	prop boom = no
-	def render
-		<self> <b> "hi"
-		throw new Error("boom") if boom and V.fail
-
-tag v-throws
-	def render
-		<self>
-			<v-child boom=yes>
-			<v-child>
 
 tag v-frags
 	def render
@@ -73,12 +69,6 @@ tag v-button
 	def render
 		<self> <button> "Go"
 
-tag v-cond
-	def render
-		<self>
-			if V.show
-				<v-box> <b> "hi"
-
 tag v-selftext
 	def render
 		<self> "hello"
@@ -97,7 +87,6 @@ def runs
 	return [
 		['two-roots', serverHTML('v-two') + serverHTML('v-two')]
 		['global', serverHTML('v-global')]
-		['throw', serverHTML('v-throws')]
 		['fragments', serverHTML('v-frags')]
 		['slot-fragments', serverHTML('v-slotfrags')]
 		['svg-server', serverHTML('v-icon')]
@@ -106,7 +95,7 @@ def runs
 		['svg-other', '<v-icon class="_ssr_"><svg><circle r="5"></circle></svg></v-icon>']
 		['xlink', serverHTML('v-use')]
 		['extra-attribute', disabled, disabled != button]
-		['removed-receiver', serverHTML('v-cond')]
+		['suspended-receiver', serverHTML('v-lazyslot')]
 		['self-text-same', '<v-selftext class="_ssr_">hello</v-selftext>']
 		['self-text-other', '<v-selftext class="_ssr_">wrong</v-selftext>']
 	]
@@ -158,19 +147,6 @@ def globalHook app, fresh, res
 	imba.mount(<v-global>,fresh)
 	await frame!
 	res.afterClientRender = globParents!
-
-# With a time budget of 0 ms, the two children wait for a later task. The
-# render of the first child throws.
-def deferredThrow app, fresh, res
-	V.fail = yes
-	let root = app.firstElementChild
-	try
-		await adoptAndWait(adopt,root,{dev: yes, budget: 0})
-	catch e
-		res.adoptError = e.message
-	let children = Array.from(root.querySelectorAll('v-child'))
-	res.rendered = children.map(do $1.rendered?)
-	res.mounted = children.map(do $1.mounted?)
 
 # Adopts the root of the run, then compares it with a client render after
 # the change `update` of the state.
@@ -244,19 +220,25 @@ def extraAttribute app, fresh, res
 	res.sameButton = root.querySelector('button') === button
 	res.disabled = button.disabled
 
-# With a time budget of 0 ms, the slot receiver `v-box` waits for a later
-# task. Before that task, a render removes it.
-def removedReceiver app, fresh, res
+# The slot receiver `v-lazybox` suspends in `setup`, so the adoption does not
+# render it. Its slot keeps its server nodes until `unsuspend!` renders it.
+def suspendedReceiver app, fresh, res
+	V.lazy = yes
 	let root = app.firstElementChild
-	let receiver = root.querySelector('v-box')
-	let ended = adoptAndWait(adopt,root,{dev: yes, budget: 0})
-	res.receiverRenderedAtReturn = receiver.rendered?
-	V.show = no
-	root.render!
-	let result = await ended
-	res.doneAtReturn = result.doneAtReturn
-	res.kinds = kinds(result)
-	res.dom = ser(root)
+	let box = root.querySelector('v-lazybox')
+	let b = box.querySelector('b')
+	await adoptAndWait(adopt,root,{dev: yes})
+	res.renderedAfterAdopt = box.rendered?
+	startCounting!
+	box.unsuspend!
+	stopCounting!
+	res.created = created!
+	res.sameB = box.querySelector('b') === b
+	V.lazy = no
+	let el = <v-lazyslot>
+	imba.mount(el,fresh)
+	res.adopted = ser(root)
+	res.expected = ser(el)
 
 # The static text of `<self>`, with the server text of the run.
 def selfText app, fresh, res
@@ -273,7 +255,6 @@ def selfText app, fresh, res
 const RUNS = {
 	'two-roots': twoRoots
 	'global': globalHook
-	'throw': deferredThrow
 	'fragments': siblingFragments
 	'slot-fragments': slotFragments
 	'svg-server': svgServer
@@ -281,7 +262,7 @@ const RUNS = {
 	'svg-other': svgHandMade
 	'xlink': xlinkServer
 	'extra-attribute': extraAttribute
-	'removed-receiver': removedReceiver
+	'suspended-receiver': suspendedReceiver
 	'self-text-same': selfText
 	'self-text-other': selfText
 }
@@ -293,7 +274,7 @@ const RUNS = {
 def review id
 	# The test spec asks for a commit at the end of each group of tests. That
 	# commit renders the scheduled roots at the next frame. It must come
-	# before the adoption, not while a part of the adoption waits.
+	# before the adoption, not during the run.
 	await imba.commit!
 	resetReview!
 	let app = global.document.getElementById("review-{id}")
@@ -346,21 +327,6 @@ describe "a global hook" do
 	test "the run has no error" do
 		let r = await result('global')
 		eq r.errors, []
-
-describe "an error in a render that waits for a later task" do
-	test "the adoption does not throw" do
-		let r = await result('throw')
-		eq r.adoptError, undefined
-
-	test "the component whose render threw does not render or mount, and the next component renders and mounts" do
-		let r = await result('throw')
-		eq r.rendered, [no,yes]
-		eq r.mounted, [no,yes]
-
-	test "the error goes to the page" do
-		let r = await result('throw')
-		eq r.errors.length, 1
-		assert r.errors[0].includes('boom')
 
 describe "inline fragments next to each other" do
 	test "the adoption makes no node and has no repair" do
@@ -441,19 +407,22 @@ describe "a server attribute that the template does not set" do
 		let r = await result('extra-attribute')
 		eq r.errors, []
 
-describe "a slot receiver that waits for a later task, and that a render removes" do
-	test "when adopt returns, the receiver waits for a later task" do
-		let r = await result('removed-receiver')
-		eq r.receiverRenderedAtReturn, no
-		eq r.doneAtReturn, no
+describe "a slot receiver that suspends in setup" do
+	test "the adoption does not render the receiver" do
+		let r = await result('suspended-receiver')
+		eq r.renderedAfterAdopt, no
 
-	test "the adoption ends, and the page has an empty comment in the place of the receiver" do
-		let r = await result('removed-receiver')
-		eq r.dom, '<!---->'
-		eq r.kinds, []
+	test "unsuspend renders the receiver with the server nodes of its slot" do
+		let r = await result('suspended-receiver')
+		eq r.created, 0
+		eq r.sameB, yes
+
+	test "the page equals a client render" do
+		let r = await result('suspended-receiver')
+		eq r.adopted, r.expected
 
 	test "the run has no error" do
-		let r = await result('removed-receiver')
+		let r = await result('suspended-receiver')
 		eq r.errors, []
 
 describe "the static text of self" do

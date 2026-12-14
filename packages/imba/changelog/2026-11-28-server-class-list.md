@@ -1,0 +1,5 @@
+On the server, `classList` and the other token lists, such as `relList`, now follow the rules of the browser. The tokens are the words of the attribute, in their order, each word one time. A change writes the tokens again, with one space between them. An empty token throws a `SyntaxError`, and a token with ASCII whitespace throws an `InvalidCharacterError`.
+
+Before, the server class list kept the class text and added a new name at its end. So the server HTML could have a class name two times, or more than one space between two names, where the browser has each name one time with one space between them. For example, a dynamic tag with the class `item`, whose `setup` adds the flag `drop-zone`, had the class text `item   item drop-zone` on the server and `item drop-zone` in the browser.
+
+`className` and `getAttribute('class')` now give the class text as code set it, as in the browser. Before, the server removed the spaces at the start and end of the text. The server HTML still leaves out these spaces.

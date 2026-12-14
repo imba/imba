@@ -135,9 +135,11 @@ class ArrayPatcher
 				array.splice(i,1)
 				++idx
 			else
+				# The last run read this item later: it moves up to the read position
 				if prevIndex > i
 					array.splice(prevIndex,1)
 				array.splice(i,0,item)
+				++idx
 
 			if changed == -1
 				changes.delete(item)

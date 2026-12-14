@@ -1,0 +1,1 @@
+A dynamic tag (`<{type}.main>`, `<{name}.main>`) now gives its element each static class one time. Before, the class attribute of the element had the static classes two times (`class="main   main"`), in the browser and in the server HTML. The class names of the element are the same as before, so styles do not change.

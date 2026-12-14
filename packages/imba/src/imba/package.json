@@ -1,3 +1,3 @@
 {
-  "sideEffects": false
+  "sideEffects": ["./adopt.imba", "./dom/claim.imba"]
 }

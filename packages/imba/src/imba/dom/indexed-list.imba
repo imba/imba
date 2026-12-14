@@ -14,9 +14,12 @@ class IndexedTagFragment < Fragment
 		#domFlags = f
 		##parent = parent
 
-		if claim.depth and parent and parent.#claimHolder
-			# under adoption: #afterVisit takes the end comment after the items
+		if claim.depth and (!parent or parent.#claimAhead or parent.#claimHolder)
+			# under adoption: #afterVisit takes the end comment after the items.
+			# A list without a parent (in an `if` branch) or in a fragment that
+			# the code places later is placed later too (`#claimPlaceList`).
 			#claimFirst = yes
+			#claimAhead = !parent or !!parent.#claimAhead
 		elif !(f & $TAG_LAST_CHILD$)
 			#end = createComment('list')
 			# #end.node = self
@@ -32,11 +35,21 @@ class IndexedTagFragment < Fragment
 		return true
 
 	get #claimHolder
-		##parent..#claimHolder
+		(##parent or ##up)..#claimHolder
+
+	# Places the list at the cursor of `holder` during an adoption render.
+	def #claimPlaceList holder
+		claim.placeList(self,holder,self.length)
 
 	def #afterVisit len
 		if #claimFirst
 			#claimFirst = no
+			if #claimAhead and #claimHolder
+				# the call that places the list places the items (`#claimPlaceList`)
+				#end = claim.aheadEnd(self,'list') unless #domFlags & $TAG_LAST_CHILD$
+				self.length = len
+				return
+			#claimAhead = no
 			if claim.endList(self,len,'list')
 				self.length = len
 				return

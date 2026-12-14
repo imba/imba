@@ -19,7 +19,8 @@
 //   l  integer: detail is the default
 //   d  floating point number: detail is the default
 //   t  token list
-//   v  state that no attribute shows: detail is the property that holds the value in HTML
+//   v  state that no attribute shows: the first detail is the property that holds the value
+//      in HTML. Without that property, the second detail is the value of a new element.
 //   text  the property sets the text content of the element
 
 export const ELEMENTS = {
@@ -215,10 +216,10 @@ export const ELEMENTS = {
 
 export const INTERFACES = {
 	Element: [null, {"id": "s", "slot": "s", "part": "t", "elementTiming": "s", "role": "s?", "ariaAtomic": ["s?","aria-atomic"], "ariaAutoComplete": ["s?","aria-autocomplete"], "ariaBusy": ["s?","aria-busy"], "ariaBrailleLabel": ["s?","aria-braillelabel"], "ariaBrailleRoleDescription": ["s?","aria-brailleroledescription"], "ariaChecked": ["s?","aria-checked"], "ariaColCount": ["s?","aria-colcount"], "ariaColIndex": ["s?","aria-colindex"], "ariaColSpan": ["s?","aria-colspan"], "ariaCurrent": ["s?","aria-current"], "ariaDescription": ["s?","aria-description"], "ariaDisabled": ["s?","aria-disabled"], "ariaExpanded": ["s?","aria-expanded"], "ariaHasPopup": ["s?","aria-haspopup"], "ariaHidden": ["s?","aria-hidden"], "ariaInvalid": ["s?","aria-invalid"], "ariaKeyShortcuts": ["s?","aria-keyshortcuts"], "ariaLabel": ["s?","aria-label"], "ariaLevel": ["s?","aria-level"], "ariaLive": ["s?","aria-live"], "ariaModal": ["s?","aria-modal"], "ariaMultiLine": ["s?","aria-multiline"], "ariaMultiSelectable": ["s?","aria-multiselectable"], "ariaOrientation": ["s?","aria-orientation"], "ariaPlaceholder": ["s?","aria-placeholder"], "ariaPosInSet": ["s?","aria-posinset"], "ariaPressed": ["s?","aria-pressed"], "ariaReadOnly": ["s?","aria-readonly"], "ariaRelevant": ["s?","aria-relevant"], "ariaRequired": ["s?","aria-required"], "ariaRoleDescription": ["s?","aria-roledescription"], "ariaRowCount": ["s?","aria-rowcount"], "ariaRowIndex": ["s?","aria-rowindex"], "ariaRowSpan": ["s?","aria-rowspan"], "ariaSelected": ["s?","aria-selected"], "ariaSetSize": ["s?","aria-setsize"], "ariaSort": ["s?","aria-sort"], "ariaValueMax": ["s?","aria-valuemax"], "ariaValueMin": ["s?","aria-valuemin"], "ariaValueNow": ["s?","aria-valuenow"], "ariaValueText": ["s?","aria-valuetext"], "ariaColIndexText": ["s?","aria-colindextext"], "ariaRowIndexText": ["s?","aria-rowindextext"]}],
-	HTMLElement: ["Element", {"title": "s", "lang": "s", "translate": ["k","translate","yes","no",true], "dir": "e", "hidden": "h", "inert": "b", "accessKey": "s", "draggable": ["k","draggable","true","false",false], "spellcheck": ["k","spellcheck","true","false",true], "autocapitalize": "e", "contentEditable": "s", "enterKeyHint": "e", "inputMode": "e", "virtualKeyboardPolicy": "e", "popover": "e?", "writingSuggestions": ["e","writingsuggestions","true"], "nonce": "v", "autofocus": "b", "tabIndex": ["l","tabindex",-1]}, {"itemscope": "b", "itemprop": "s", "itemtype": "s", "itemid": "s", "itemref": "s", "is": "s", "exportparts": "s", "nonce": "s", "autocorrect": "s"}],
+	HTMLElement: ["Element", {"title": "s", "lang": "s", "translate": ["k","translate","yes","no",true], "dir": "e", "hidden": "h", "inert": "b", "accessKey": "s", "draggable": ["k","draggable","true","false",false], "spellcheck": ["k","spellcheck","true","false",true], "autocapitalize": "e", "contentEditable": "s", "enterKeyHint": "e", "inputMode": "e", "virtualKeyboardPolicy": "e", "popover": "e?", "writingSuggestions": ["e","writingsuggestions","true"], "nonce": ["v",null,null,""], "autofocus": "b", "tabIndex": ["l","tabindex",-1]}, {"itemscope": "b", "itemprop": "s", "itemtype": "s", "itemid": "s", "itemref": "s", "is": "s", "exportparts": "s", "nonce": "s", "autocorrect": "s"}],
 	HTMLAnchorElement: ["HTMLElement", {"target": "s", "download": "s", "ping": "s", "rel": "s", "relList": ["t","rel"], "hreflang": "s", "type": "s", "referrerPolicy": "e", "text": "text", "coords": "s", "charset": "s", "name": "s", "rev": "s", "shape": "s", "href": "u"}],
 	HTMLAreaElement: ["HTMLElement", {"alt": "s", "coords": "s", "download": "s", "shape": "s", "target": "s", "ping": "s", "rel": "s", "relList": ["t","rel"], "referrerPolicy": "e", "noHref": "b", "href": "u"}],
-	HTMLMediaElement: ["HTMLElement", {"src": "u", "crossOrigin": "e?", "preload": ["e","preload","metadata"], "autoplay": "b", "loop": "b", "preservesPitch": "v", "controls": "b", "controlsList": "t", "muted": ["v",null,"defaultMuted"], "defaultMuted": ["b","muted"], "loading": ["e","loading","eager"], "disableRemotePlayback": "b"}],
+	HTMLMediaElement: ["HTMLElement", {"src": "u", "crossOrigin": "e?", "preload": ["e","preload","metadata"], "autoplay": "b", "loop": "b", "preservesPitch": ["v",null,null,true], "controls": "b", "controlsList": "t", "muted": ["v",null,"defaultMuted"], "defaultMuted": ["b","muted"], "loading": ["e","loading","eager"], "disableRemotePlayback": "b"}],
 	HTMLAudioElement: ["HTMLMediaElement", {}],
 	HTMLBaseElement: ["HTMLElement", {"href": "s", "target": "s"}],
 	HTMLQuoteElement: ["HTMLElement", {"cite": "u"}],
@@ -232,7 +233,7 @@ export const INTERFACES = {
 	HTMLDataListElement: ["HTMLElement", {}],
 	HTMLModElement: ["HTMLElement", {"cite": "u", "dateTime": "s"}],
 	HTMLDetailsElement: ["HTMLElement", {"open": "b", "name": "s"}],
-	HTMLDialogElement: ["HTMLElement", {"open": "b", "returnValue": "v", "closedBy": ["e","closedby","none"]}],
+	HTMLDialogElement: ["HTMLElement", {"open": "b", "returnValue": ["v",null,null,""], "closedBy": ["e","closedby","none"]}],
 	HTMLDirectoryElement: ["HTMLElement", {"compact": "b"}],
 	HTMLDivElement: ["HTMLElement", {"align": "s"}],
 	HTMLDListElement: ["HTMLElement", {"compact": "b"}],
@@ -248,7 +249,7 @@ export const INTERFACES = {
 	HTMLHtmlElement: ["HTMLElement", {"version": "s"}],
 	HTMLIFrameElement: ["HTMLElement", {"src": "u", "srcdoc": "s", "name": "s", "sandbox": "t", "allowFullscreen": "b", "width": "s", "height": "s", "referrerPolicy": "e", "csp": "s", "allow": "s", "loading": ["e","loading","auto"], "align": "s", "scrolling": "s", "frameBorder": "s", "longDesc": "u", "marginHeight": "s", "marginWidth": "s", "credentialless": "b", "allowPaymentRequest": "b"}],
 	HTMLImageElement: ["HTMLElement", {"alt": "s", "src": "u", "srcset": "s", "sizes": "s", "crossOrigin": "e?", "useMap": "s", "isMap": "b", "width": "l", "height": "l", "referrerPolicy": "e", "decoding": ["e","decoding","auto"], "fetchPriority": ["e","fetchpriority","auto"], "loading": ["e","loading","auto"], "name": "s", "lowsrc": "u", "align": "s", "hspace": "l", "vspace": "l", "longDesc": "u", "border": "s"}],
-	HTMLInputElement: ["HTMLElement", {"accept": "s", "alt": "s", "autocomplete": "e", "defaultChecked": ["b","checked"], "checked": ["v",null,"defaultChecked"], "dirName": "s", "disabled": "b", "formAction": "u", "formEnctype": "e", "formMethod": "e", "formNoValidate": "b", "formTarget": "s", "height": "l", "indeterminate": "v", "max": "s", "maxLength": ["l","maxlength",-1], "min": "s", "minLength": ["l","minlength",-1], "multiple": "b", "name": "s", "pattern": "s", "placeholder": "s", "readOnly": "b", "required": "b", "size": ["l","size",20], "src": "u", "step": "s", "type": ["e","type","text"], "defaultValue": ["s","value"], "value": ["v",null,"defaultValue"], "width": "l", "align": "s", "useMap": "s", "webkitdirectory": "b", "incremental": "b", "popoverTargetAction": ["e","popovertargetaction","toggle"]}, {"form": "s", "list": "s", "popovertarget": "s"}],
+	HTMLInputElement: ["HTMLElement", {"accept": "s", "alt": "s", "autocomplete": "e", "defaultChecked": ["b","checked"], "checked": ["v",null,"defaultChecked"], "dirName": "s", "disabled": "b", "formAction": "u", "formEnctype": "e", "formMethod": "e", "formNoValidate": "b", "formTarget": "s", "height": "l", "indeterminate": ["v",null,null,false], "max": "s", "maxLength": ["l","maxlength",-1], "min": "s", "minLength": ["l","minlength",-1], "multiple": "b", "name": "s", "pattern": "s", "placeholder": "s", "readOnly": "b", "required": "b", "size": ["l","size",20], "src": "u", "step": "s", "type": ["e","type","text"], "defaultValue": ["s","value"], "value": ["v",null,"defaultValue"], "width": "l", "align": "s", "useMap": "s", "webkitdirectory": "b", "incremental": "b", "popoverTargetAction": ["e","popovertargetaction","toggle"]}, {"form": "s", "list": "s", "popovertarget": "s"}],
 	HTMLUnknownElement: ["HTMLElement", {}],
 	HTMLLabelElement: ["HTMLElement", {"htmlFor": ["s","for"]}],
 	HTMLLegendElement: ["HTMLElement", {"align": "s"}],
@@ -270,11 +271,11 @@ export const INTERFACES = {
 	HTMLPreElement: ["HTMLElement", {"width": "l"}],
 	HTMLProgressElement: ["HTMLElement", {"value": "d", "max": ["d","max",1]}],
 	HTMLScriptElement: ["HTMLElement", {"src": "u", "type": "s", "noModule": "b", "charset": "s", "async": ["b","async",true], "defer": "b", "crossOrigin": "e?", "text": "text", "referrerPolicy": "e?", "fetchPriority": ["e","fetchpriority","auto"], "event": "s", "htmlFor": ["s","for"], "integrity": "s", "blocking": "t"}],
-	HTMLSelectElement: ["HTMLElement", {"autocomplete": "e", "disabled": "b", "multiple": "b", "name": "s", "required": "b", "size": "l", "value": "v"}, {"form": "s"}],
+	HTMLSelectElement: ["HTMLElement", {"autocomplete": "e", "disabled": "b", "multiple": "b", "name": "s", "required": "b", "size": "l", "value": ["v",null,null,""]}, {"form": "s"}],
 	HTMLSlotElement: ["HTMLElement", {"name": "s"}],
 	HTMLSourceElement: ["HTMLElement", {"src": "u", "type": "s", "srcset": "s", "sizes": "s", "media": "s", "width": "l", "height": "l"}],
 	HTMLSpanElement: ["HTMLElement", {}],
-	HTMLStyleElement: ["HTMLElement", {"disabled": "v", "media": "s", "type": "s", "blocking": "t"}],
+	HTMLStyleElement: ["HTMLElement", {"disabled": ["v",null,null,false], "media": "s", "type": "s", "blocking": "t"}],
 	HTMLTableElement: ["HTMLElement", {"align": "s", "border": "s", "frame": "s", "rules": "s", "summary": "s", "width": "s", "bgColor": "s", "cellPadding": "s", "cellSpacing": "s"}],
 	HTMLTableSectionElement: ["HTMLElement", {"align": "s", "ch": ["s","char"], "chOff": ["s","charoff"], "vAlign": "s"}],
 	HTMLTableCellElement: ["HTMLElement", {"colSpan": ["l","colspan",1], "rowSpan": ["l","rowspan",1], "headers": "s", "align": "s", "axis": "s", "height": "s", "width": "s", "ch": ["s","char"], "chOff": ["s","charoff"], "noWrap": "b", "vAlign": "s", "bgColor": "s", "abbr": "s", "scope": "e"}],
@@ -286,7 +287,7 @@ export const INTERFACES = {
 	HTMLTrackElement: ["HTMLElement", {"kind": ["e","kind","subtitles"], "src": "u", "srclang": "s", "label": "s", "default": "b"}],
 	HTMLUListElement: ["HTMLElement", {"compact": "b", "type": "s"}],
 	HTMLVideoElement: ["HTMLMediaElement", {"width": "l", "height": "l", "poster": "u", "playsInline": "b", "disablePictureInPicture": "b"}],
-	SVGElement: ["Element", {"nonce": "v", "autofocus": "b", "tabIndex": ["l","tabindex",-1]}, {"nonce": "s"}],
+	SVGElement: ["Element", {"nonce": ["v",null,null,""], "autofocus": "b", "tabIndex": ["l","tabindex",-1]}, {"nonce": "s"}],
 	SVGGraphicsElement: ["SVGElement", {}],
 	SVGAElement: ["SVGGraphicsElement", {"rel": "s", "relList": ["t","rel"], "download": "s", "ping": "s", "hreflang": "s", "type": "s", "referrerPolicy": "s"}],
 	SVGAnimationElement: ["SVGElement", {}],
@@ -345,8 +346,8 @@ export const INTERFACES = {
 	SVGScriptElement: ["SVGElement", {"type": "s", "async": "b"}],
 	SVGSetElement: ["SVGAnimationElement", {}],
 	SVGStopElement: ["SVGElement", {}],
-	SVGStyleElement: ["SVGElement", {"type": "s", "media": "s", "title": "s", "disabled": "v"}],
-	SVGSVGElement: ["SVGGraphicsElement", {"currentScale": "v", "zoomAndPan": "v"}],
+	SVGStyleElement: ["SVGElement", {"type": "s", "media": "s", "title": "s", "disabled": ["v",null,null,false]}],
+	SVGSVGElement: ["SVGGraphicsElement", {"currentScale": ["v",null,null,1], "zoomAndPan": ["v",null,null,2]}],
 	SVGSwitchElement: ["SVGGraphicsElement", {}],
 	SVGSymbolElement: ["SVGGraphicsElement", {}],
 	SVGTextContentElement: ["SVGGraphicsElement", {}],
@@ -356,5 +357,5 @@ export const INTERFACES = {
 	SVGTitleElement: ["SVGElement", {}],
 	SVGTSpanElement: ["SVGTextPositioningElement", {}],
 	SVGUseElement: ["SVGGraphicsElement", {}],
-	SVGViewElement: ["SVGElement", {"zoomAndPan": "v"}],
+	SVGViewElement: ["SVGElement", {"zoomAndPan": ["v",null,null,2]}],
 };

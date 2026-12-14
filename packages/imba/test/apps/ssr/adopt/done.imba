@@ -1,8 +1,20 @@
-# The option `done` of `adopt`: the adoption calls the function one time when
-# no part waits, with the counts of the work of this adoption.
+# The option `done` of `adopt`: the adoption calls the function one time at its
+# end, with the counts of the work of this adoption.
 import {adopt} from 'imba/adopt'
 import {listHTML} from './list.imba'
 import {adoptAndWait,trapErrors,wait} from './helpers.imba'
+$node$ import {writeHTML} from 'imba'
+
+# Adopts the server root `inner` in its render. So the adoption of `inner`
+# starts and ends in the render of the adoption of this tag.
+tag done-host
+	inner = null
+	innerDone = null
+	def render
+		if inner
+			adopt(inner,props: {items: ['a','b']}, done: innerDone)
+			inner = null
+		<self> <h2> "Host"
 
 # The server HTML of a list of two items, with a wrong text in the second item.
 def faulty
@@ -10,14 +22,12 @@ def faulty
 
 export def server
 	let two = listHTML(['a','b'])
-	let three = listHTML(['a','b','c'])
 	let changed = faulty! != two ? 'yes' : 'no'
 	let body = [
 		"<div id=\"clean\">{two}</div>"
-		"<div id=\"budget\">{three}</div>"
 		"<div id=\"repair\" data-changed=\"{changed}\">{faulty!}</div>"
 		"<div id=\"second\">{faulty!}{two}</div>"
-		"<div id=\"throw\">{three}{three}</div>"
+		"<div id=\"throw\">{writeHTML(<done-host>,adoptable: yes).html}{two}</div>"
 	]
 	{body: body.join(''), attributes: {'data-imba-adopt': ''}}
 
@@ -34,21 +44,6 @@ test "done gets the counts of the adoption" do
 	eq r.created, 0
 	eq r.repaired, 0
 	eq r.report, []
-
-test "with a budget, done runs after the parts that wait" do
-	let root = document.getElementById('budget').firstElementChild
-	global.renders = 0
-	let ended = adoptAndWait(adopt,root,{props: {slow: 3, items: ['a','b','c']}, budget: 1})
-	let rendersAtReturn = global.renders
-	let r = await ended
-	let rendersAtDone = global.renders
-	await wait(50)
-	eq r.doneAtReturn, no
-	assert rendersAtReturn < 3
-	eq rendersAtDone, 3
-	eq r.calls, 1
-	eq r.created, 0
-	eq r.repaired, 0
 
 test "with dev, the report has one entry for each repair" do
 	let app = document.getElementById('repair')
@@ -74,21 +69,20 @@ test "adopt has no claim field, and imba.adopt is adopt" do
 	eq adopt.claim, undefined
 	assert global.imba.adopt === adopt
 
-test "a done function that throws does not stop the done functions after it" do
+test "a done function that throws does not stop the done functions after it or throw out of adopt" do
 	let roots = document.getElementById('throw').children
-	global.renders = 0
 	let errors = trapErrors!
-	adopt(roots[0],props: {slow: 3, items: ['a','b','c']}, budget: 1, done: do throw new Error('done failed'))
-	let second = adoptAndWait(adopt,roots[1],{props: {slow: 3, items: ['a','b','c']}, budget: 1},5000)
-	let waited = global.renders < 6
-	let how = 'done'
+	let calls = []
+	let threw = no
+	def failing
+		calls.push('inner')
+		throw new Error('done failed')
 	try
-		await second
+		adopt(roots[0],props: {inner: roots[1], innerDone: failing}, done: do calls.push('host'))
 	catch e
-		how = e.message
+		threw = yes
 	await wait(50)
 	errors.stop!
-	assert waited
-	eq how, 'done'
-	eq global.renders, 6
+	eq threw, no
+	eq calls, ['inner','host']
 	assert errors.some(do $1.includes('done failed'))

@@ -1,7 +1,7 @@
 # Checks the attributes that the server DOM (src/imba/dom/core.imba) writes.
 # Run via `npm run test-server` (also part of CI).
 import assert from 'node:assert'
-import {hashString} from '../../src/imba/dom/hash'
+import {hashString,sourceHash} from '../../src/imba/dom/hash'
 import {hasExtensionSetter$} from 'imba/runtime'
 
 let failed = 0
@@ -148,6 +148,29 @@ check "a changed attribute that no tag extension sets is written without a searc
 	assert.equal el.$box.getAttribute('hidden'), ''
 	assert.equal el.$box.getAttribute('spellcheck'), 'false'
 
+tag title-setter
+	set title value
+		setAttribute('data-title',value)
+
+check "a dynamic tag gives a name of the attribute table the rules of its element" do
+	let none = null
+	let link = 'a'
+	assert.equal String(<{link} rel=none target=none href='/x'>), '<a href="/x"></a>'
+	assert.equal String(<{'div'} translate='no'>), '<div translate="no"></div>'
+	assert.equal String(<{'input'} list='l'>), '<input list="l">'
+	# A name that no IDL property reflects is an attribute, as on a static tag.
+	assert.equal String(<{'div'} nonce='n' autocorrect='off'>), '<div nonce="n" autocorrect="off"></div>'
+	# The tag extension of td above has a setter `colSpan`. The name `colspan` still writes the attribute.
+	assert.equal String(<{'td'} colspan=2>), '<td colspan="2"></td>'
+	# A div has no IDL property `rel`, so the name stays a property.
+	let div = <{'div'} rel='r'>
+	assert.equal div.rel, 'r'
+	assert.equal String(div), '<div></div>'
+	# An element of a tag class gets the property, as on a static tag, so the setter of the class runs.
+	let comp = <{'title-setter'} title='t'>
+	assert.equal comp.getAttribute('data-title'), 't'
+	assert.equal comp.hasAttribute('title'), no
+
 check "an attribute with a prefix writes its qualified name" do
 	assert.equal String(<svg> <use xlink:href='#a'>), '<svg><use xlink:href="#a"></use></svg>'
 	let el = <svg>
@@ -227,5 +250,32 @@ check "nodes after content from innerHTML follow a comment with its hash when th
 		<i> "x"
 	assert.equal String(el), '<div class="md"><b>bold</b> text<i>x</i></div>'
 	assert.equal imba.writeHTML(el, adoptable: yes).html, "<div class=\"md\" data-ssr-h=\"{hash}\"><b>bold</b> text<!--/{hash}--><i>x</i></div>"
+
+check "sourceHash gives the hash of the id and the source" do
+	assert.equal sourceHash('text','md'), hashString('md\ntext')
+	assert.notEqual sourceHash('text','md'), sourceHash('text','md2')
+
+check "content from renderHTML gets the hash of its source when the page can be adopted" do
+	let sources = []
+	let render = do(source)
+		sources.push(source)
+		"<p>{source}</p>"
+	let el = <div.md>
+	assert.equal el.renderHTML('hello',render,'md'), yes
+	assert.equal String(el), '<div class="md"><p>hello</p></div>'
+	assert.equal imba.writeHTML(el, adoptable: yes).html, "<div class=\"md\" data-ssr-s=\"{sourceHash('hello','md')}\"><p>hello</p></div>"
+	el.renderHTML('bye',render)
+	assert.equal imba.writeHTML(el, adoptable: yes).html, "<div class=\"md\" data-ssr-s=\"{sourceHash('bye','')}\"><p>bye</p></div>"
+	# content from innerHTML gets the hash of the HTML
+	el.innerHTML = '<i>new</i>'
+	assert.equal imba.writeHTML(el, adoptable: yes).html, "<div class=\"md\" data-ssr-h=\"{hashString('<i>new</i>')}\"><i>new</i></div>"
+	assert.deepEqual sources, ['hello','bye']
+
+check "nodes after content from renderHTML follow a comment with the hash of its source" do
+	let el = <div.md>
+	el.renderHTML('hello',(do "<p>{$1}</p>"),'md')
+	el.appendChild(<i> "x")
+	let hash = sourceHash('hello','md')
+	assert.equal imba.writeHTML(el, adoptable: yes).html, "<div class=\"md\" data-ssr-s=\"{hash}\"><p>hello</p><!--/{hash}--><i>x</i></div>"
 
 process.exit(1) if failed

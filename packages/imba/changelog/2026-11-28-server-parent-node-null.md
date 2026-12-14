@@ -1,0 +1,1 @@
+A server node that is in no parent now gives a `parentNode` of `null`, as in the browser. Before, a new element, text node, comment or fragment gave `undefined`, so a strict comparison with `null` gave a different result on the server.

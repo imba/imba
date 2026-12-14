@@ -117,6 +117,8 @@ var TAG_GLOBAL_ATTRIBUTES = {
 
 var hasOwn = function(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
 var DOM_ATTRIBUTES = {};
+var DYNAMIC_DOM_ATTRIBUTES = Object.create(null);
+var HTML_INTERFACES = null;
 
 // Returns how the template attribute `name` of the native HTML element `tagName`
 // reaches the DOM, from the generated DOM interfaces in src/imba/dom/schema.mjs.
@@ -129,7 +131,21 @@ var DOM_ATTRIBUTES = {};
 // An IDL property with the exact name comes first. Then `name` is an attribute
 // name, which HTML compares in lowercase: `colspan` and `colSpan` give `colspan`.
 function domAttribute(tagName, name) {
-	let iname = hasOwn(ELEMENTS, tagName) ? ELEMENTS[tagName] : 'HTMLElement';
+	return interfaceAttribute(hasOwn(ELEMENTS, tagName) ? ELEMENTS[tagName] : 'HTMLElement', name);
+}
+
+// Returns how the template attribute `name` reaches the DOM on a dynamic tag (`<{expr} name=…>`),
+// whose element is known only when the code runs.
+// - {interfaces, attr, type, details}: an element that implements one of the HTML DOM interfaces
+//   `interfaces` gets the content attribute `attr`, with the same helper as in domAttribute.
+//   Another element gets `name` as a property.
+// - null: `name` is a property on each element.
+function dynamicDomAttribute(name) {
+	if (!(name in DYNAMIC_DOM_ATTRIBUTES)) DYNAMIC_DOM_ATTRIBUTES[name] = findDynamicDomAttribute(name);
+	return DYNAMIC_DOM_ATTRIBUTES[name];
+}
+
+function interfaceAttribute(iname, name) {
 	let cache = DOM_ATTRIBUTES[iname] || (DOM_ATTRIBUTES[iname] = Object.create(null));
 	if (!(name in cache)) cache[name] = findDomAttribute(iname, name);
 	return cache[name];
@@ -161,6 +177,37 @@ function findDomAttribute(iname, name) {
 		if (content && hasOwn(content, lower)) return { attr: lower, type: content[lower], details: [] };
 	}
 	return null;
+}
+
+function findDynamicDomAttribute(name) {
+	HTML_INTERFACES ||= [...new Set(['HTMLElement', ...Object.values(ELEMENTS).filter((iname) => iname.startsWith('HTML'))])];
+	let found = null;
+	let group = [];
+	for (let iname of HTML_INTERFACES) {
+		let dom = interfaceAttribute(iname, name);
+		if (!dom || dom.prop) continue;
+		// The compiled code has one test of the interfaces, so it calls one helper.
+		if (found && attributeCall(dom) != attributeCall(found)) return null;
+		found ||= dom;
+		group.push(iname);
+	}
+	if (!found) return null;
+	// An element also passes the test of each ancestor of its interface.
+	for (let iname of HTML_INTERFACES) {
+		if (!group.includes(iname) && hasAncestor(iname, group)) return null;
+	}
+	return { ...found, interfaces: group.filter((iname) => !hasAncestor(iname, group)) };
+}
+
+// Returns a key that is the same for two results of domAttribute that compile to the same call.
+function attributeCall(dom) {
+	let helper = (dom.type == 'b' || dom.type == 'h') ? 'bool' : dom.type == 'k' ? 'keyword ' + dom.details[0] + ' ' + dom.details[1] : 'attr';
+	return helper + ' ' + dom.attr;
+}
+
+function hasAncestor(iname, list) {
+	for (let i = INTERFACES[iname][0]; i; i = INTERFACES[i][0]) if (list.includes(i)) return true;
+	return false;
 }
 
 var SYSVAR_PREFIX = {
@@ -515,4 +562,4 @@ for (let ref, i = 0, keys1 = Object.keys(TAG_NAMES), l = keys1.length, name; i <
 	name = keys1[i];ref = TAG_NAMES[name];TAG_NAMES[name] = TAG_TYPES[keys[ref]];
 };
 
-export { ALL_KEYWORDS, ASSIGNMENT_OPERATORS, BALANCED_PAIRS, BITWISE_OPERATORS, HEREGEX, HEREGEX_OMIT, HEX_REGEX, INVERSES, OPERATOR_ALIASES, SYSVAR_PREFIX, TAG_GLOBAL_ATTRIBUTES, TAG_NAMES, TAG_TYPES, TOK, domAttribute };
+export { ALL_KEYWORDS, ASSIGNMENT_OPERATORS, BALANCED_PAIRS, BITWISE_OPERATORS, HEREGEX, HEREGEX_OMIT, HEX_REGEX, INVERSES, OPERATOR_ALIASES, SYSVAR_PREFIX, TAG_GLOBAL_ATTRIBUTES, TAG_NAMES, TAG_TYPES, TOK, domAttribute, dynamicDomAttribute };

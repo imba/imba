@@ -131,6 +131,75 @@ check "a text property sets the text of the element" do
 	node.text = 'One'
 	assert.equal String(node), '<option>One</option>'
 
+check "a state that no attribute shows has the value of a new browser element" do
+	assert.strictEqual make('input').indeterminate, no
+	assert.strictEqual make('dialog').returnValue, ''
+	assert.strictEqual make('audio').preservesPitch, yes
+	assert.strictEqual make('style').disabled, no
+	assert.strictEqual make('div').nonce, ''
+	let svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+	assert.strictEqual svg.currentScale, 1
+	assert.strictEqual svg.zoomAndPan, 2
+
+check "a state that no attribute shows converts a value to its type" do
+	let input = make('input')
+	input.indeterminate = 1
+	assert.strictEqual input.indeterminate, yes
+	let dialog = make('dialog')
+	dialog.returnValue = null
+	assert.strictEqual dialog.returnValue, 'null'
+	let audio = make('audio')
+	audio.preservesPitch = 0
+	assert.strictEqual audio.preservesPitch, no
+	assert.equal String(audio), '<audio></audio>'
+	let svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+	svg.zoomAndPan = '1'
+	assert.strictEqual svg.zoomAndPan, 1
+
+check "nonce gives the nonce attribute until code sets the nonce, as in the browser" do
+	let el = make('div')
+	el.setAttribute('nonce','abc')
+	assert.equal el.nonce, 'abc'
+	el.nonce = 'idl'
+	assert.deepEqual [el.nonce,el.getAttribute('nonce'),el.cloneNode!.nonce], ['idl','abc','idl']
+	el.setAttribute('nonce','')
+	assert.equal el.nonce, 'idl'
+	el.setAttribute('nonce','later')
+	assert.equal el.nonce, 'later'
+	el.nonce = 'idl'
+	el.removeAttribute('nonce')
+	assert.equal el.nonce, ''
+	el.nonce = 'idl'
+	el.removeAttribute('nonce')
+	assert.equal el.nonce, 'idl'
+	let kept = make('div')
+	kept.setAttribute('nonce','abc')
+	kept.setAttribute('nonce','')
+	assert.deepEqual [kept.nonce,kept.cloneNode!.nonce], ['abc','abc']
+	let script = make('script')
+	script.nonce = 5
+	assert.strictEqual script.nonce, '5'
+	assert.deepEqual [script.cloneNode!.nonce,String(script)], ['','<script></script>']
+	# A template writes nonce as an attribute, so the HTML keeps it.
+	let value = 'abc'
+	let written = <script nonce=value> "1"
+	assert.deepEqual [String(written),written.nonce], ['<script nonce="abc">1</script>','abc']
+	let svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+	svg.setAttribute('nonce','q')
+	assert.deepEqual [svg.nonce,svg.cloneNode!.nonce], ['q','q']
+	let input = make('input')
+	input.nonce = 'n'
+	input.value = 'v'
+	assert.deepEqual [input.cloneNode!.nonce,input.cloneNode!.value], ['','v']
+	input.setAttribute('nonce','a')
+	input.nonce = 'n'
+	assert.deepEqual [input.cloneNode!.nonce,input.cloneNode!.value], ['n','v']
+	let area = make('textarea')
+	area.setAttribute('nonce','a')
+	area.nonce = 'b'
+	area.value = 'w'
+	assert.deepEqual [area.cloneNode!.nonce,area.cloneNode!.value], ['b','w']
+
 check "an element has the class of its DOM interface" do
 	let ns = 'http://www.w3.org/2000/svg'
 	assert.ok document.createElementNS(ns,'svg') isa SVGGraphicsElement

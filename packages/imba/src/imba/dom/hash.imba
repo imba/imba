@@ -9,3 +9,8 @@ export def hashString str
 	while i < l
 		h = Math.imul(h ^ str.charCodeAt(i++),0x01000193)
 	return (h >>> 0).toString(36)
+
+# Returns the hash of the content that `renderHTML` sets from the text
+# `source` with the render function that `id` names.
+export def sourceHash source, id
+	hashString(String(id) + '\n' + String(source))

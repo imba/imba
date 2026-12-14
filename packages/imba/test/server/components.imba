@@ -74,4 +74,31 @@ check "teleport and global write their element and no content" do
 	let hook = 'style="display:none !important;"></i-'
 	assert.equal String(<hooks-page>), "<hooks-page class=\"_ssr_\"><i-global class=\"_ssr_ overlay\" {hook}global><i-teleport class=\"_ssr_\" {hook}teleport><p>after</p></hooks-page>"
 
+tag ref-menu
+	open? = no
+	def render
+		<self> <b> "menu"
+
+tag ref-page
+	def render
+		<self>
+			<p.state> $menu..open? ? "open" : "closed"
+			<div.bar>
+				<ref-menu$menu>
+				<span$label> "label"
+
+check "an adoptable write marks a reference element that the render reads before its place" do
+	assert.equal imba.writeHTML(<ref-page>, adoptable: yes).html, '<ref-page class="_ssr_" data-ssr="1"><p class="state">closed</p><div class="bar"><ref-menu class="_ssr_ $menu" data-ssr-ref="1"><b>menu</b></ref-menu><span class="$label">label</span></div></ref-page>'
+
+tag ref-bar
+	def render
+		<self>
+			<div.bar>
+				<ref-menu$menu>
+
+check "a later render does not mark a reference element that an earlier render placed" do
+	let bar = <ref-bar>
+	bar.render!
+	assert.equal imba.writeHTML(bar, adoptable: yes).html, '<ref-bar class="_ssr_"><div class="bar"><ref-menu class="_ssr_ $menu"><b>menu</b></ref-menu></div></ref-bar>'
+
 process.exit(1) if failed

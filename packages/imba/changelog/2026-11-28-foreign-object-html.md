@@ -1,0 +1,1 @@
+The children of a `<foreignObject>` tag in a template are now HTML elements, as in the HTML parser. A child whose own name is an SVG name, such as `<svg>` or `<circle>`, stays an SVG element. Before, the compiler made each tag inside `<svg>` an SVG element. Thus a `<div>` inside `<foreignObject>` did not show in the browser, and a component inside it did not render.

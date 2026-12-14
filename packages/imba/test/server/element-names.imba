@@ -42,6 +42,23 @@ check "an SVG element keeps the case of its name" do
 	assert.deepEqual names(el), ['foreignObject','foreignObject','foreignObject']
 	assert.equal String(el), '<foreignObject></foreignObject>'
 
+check "a child of foreignObject is an HTML element, as in the HTML parser" do
+	let html = 'http://www.w3.org/1999/xhtml'
+	let svg = 'http://www.w3.org/2000/svg'
+	let show = yes
+	let el = <svg>
+		<foreignObject>
+			<div title='t'> <input>
+			if show
+				<p> 'p'
+			<names-row>
+			<svg> <circle>
+	let [div,p,row,inner] = el.firstChild.children
+	assert.deepEqual names(div), ['DIV','DIV','div']
+	assert.deepEqual [div.namespaceURI,p.namespaceURI,row.namespaceURI], [html,html,html]
+	assert.deepEqual [inner.namespaceURI,inner.firstChild.namespaceURI], [svg,svg]
+	assert.equal String(el.firstChild), '<foreignObject><div title="t"><input></div><p>p</p><names-row class="_ssr_">x</names-row><svg><circle></circle></svg></foreignObject>'
+
 check "the HTML has the local names, and the text of script and style stays raw" do
 	assert.equal String(<script> 'a<b && c'), '<script>a<b && c</script>'
 	assert.equal String(<style> 'a>b{}'), '<style>a>b{}</style>'
