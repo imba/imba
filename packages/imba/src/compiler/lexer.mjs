@@ -106,8 +106,15 @@ var ALL_KEYWORDS = [
 	'yield'
 ];
 var ALL_KEYWORDS_MAP = map$(ALL_KEYWORDS);
-var KEYWORD_CANDIDATE_MAP = map$(ALL_KEYWORDS.concat(['mixin','guard','alter','watch','css','interface','attr','prop','get','set','constructor','declare']));
-var SPECIAL_IDENTIFIER_MAP = map$(['default','type','from','as','new','arguments']);
+// A missing entry is a plain name. A null entry needs contextual handling
+// even though it is never passed to isKeyword.
+var IDENTIFIER_TYPES = new Map();
+for (let id of ALL_KEYWORDS.concat(['mixin','guard','alter','watch','css','interface','attr','prop','get','set','constructor','declare'])) {
+	IDENTIFIER_TYPES.set(id,id.toUpperCase());
+};
+for (let id of ['default','type','from','as','new','arguments','own']) {
+	IDENTIFIER_TYPES.set(id,null);
+};
 
 // The list of keywords that are reserved by JavaScript, but not used, or are
 // used by Imba internally. We throw an error when these are encountered,
@@ -123,17 +130,20 @@ var METHOD_IDENTIFIER = /^((([\x23]?[\$A-Za-z_\x7f-\uffff][$\-\w\x7f-\uffff]*)([
 // removed ~=|~| |&(?![&=])
 
 // Token matching regexes.
-// added hyphens to identifiers now - to test
-var IDENTIFIER = /^((\$|##|#|@@|@|\%)[\$\wA-Za-z_\-\x7f-\uffff][$\w\x7f-\uffff]*(\-[$\w\x7f-\uffff]+)*[\?]?|[$A-Za-z_][$\w\x7f-\uffff]*(\-[$\w\x7f-\uffff]+)*[\?]?)([^\n\S]*:)?/;
+// The prefix form also accepts a leading digit or hyphen after the sigil.
+var IDENTIFIER = /(?:(?:\$|##?|@@?|%)[\$\w\-\x7f-\uffff]|[$A-Za-z_])[$\w\x7f-\uffff]*(?:-[$\w\x7f-\uffff]+)*\??/y;
 
 var IMPORTS = /^import\s+(\{?[^\"\'\}]+\}?)(?=\s+from\s+)/;
 
 var OBJECT_KEY = /^((\$?)[$A-Za-z_\x7f-\uffff\-][$\w\x7f-\uffff\-]*)([^\n\S\s]*:(?![\*\=:$A-Za-z\_\x7f-\uffff]))/;
 
-var TAG = /^(\<)(?=[A-Za-z\#\.\%\$\[\{\@\>\(])/;
+var TAG = /^<[A-Za-z#.%$\[{@>(]/;
 
-var TAG_TYPE = /^(\w[\w\d]*:)?(\w[\w\d]*)(-[\w\d]+)*/;
+var TAG_TYPE = /(?:\w+:)?\w+(?:-\w+)*/y;
 var TAG_ID = /^#((\w[\w\d]*)(-[\w\d]+)*)/;
+var TAG_LITERAL = /[A-Za-z_\-$%#][\w\-$]*(?::[A-Za-z_\-$]+)*/y;
+var TAG_ATTR_END = /^(?:\s|>|\/>)/;
+var TAG_WHITESPACE = /\s+/y;
 var TAG_PART = /^[\:\.\#]?([A-Za-z\_][\w\-]*)(\:[A-Za-z\_][\w\-]*)?/;
 var TAG_ATTR = /^([\.\:]?[\w\_]+([\-\:\.][\w]+)*)(\s)*\=(?!\>)/;
 
@@ -159,17 +169,32 @@ var STYLE_PROPERTY = /^(\^?[\w\-\$\@\.\!\#\^]+)(?=\:([^\:]|$)|\s*\=)/;
 
 var STYLE_MODIFIERS = /^(\@?[\w\-\$]*\w[\w\-\$]*)([\.\@][\w\-\$]*\w[\w\-\$]*)*(\@[\w\-\$]*\w[\w\-\$]*)*(?=\:)/;
 
-var isStyleWordCode = function(code) {
+// Sticky patterns expose the match length without allocating a match array.
+function matchLength(pattern,chunk) {
+	pattern.lastIndex = 0;
+	return pattern.test(chunk) ? pattern.lastIndex : 0;
+}
+
+var isWordCode = function(code) {
 	return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code == 95;
 };
 
 var isStylePropertyCode = function(code) {
-	return isStyleWordCode(code) || code == 45 || code == 36 || code == 64 || code == 46 || code == 33 || code == 35 || code == 94;
+	return isWordCode(code) || code == 45 || code == 36 || code == 64 || code == 46 || code == 33 || code == 35 || code == 94;
 };
 
-var isStyleSpaceCode = function(code) {
+var isSpaceCode = function(code) {
 	return (code >= 9 && code <= 13) || code == 32 || code == 160 || code == 5760 || code == 65279 || code == 8232 || code == 8233 || code == 8239 || code == 8287 || code == 12288 || (code >= 8192 && code <= 8202);
 };
+
+function skipHorizontalSpace(str,start) {
+	while (start < str.length) {
+		let code = str.charCodeAt(start);
+		if (code == 10 || !isSpaceCode(code)) break;
+		start++;
+	};
+	return start;
+}
 
 var stylePropertyLengthAt = function(str,start) {
 	if(start === undefined) start = 0;
@@ -183,7 +208,7 @@ var stylePropertyLengthAt = function(str,start) {
 		return i - start;
 	};
 	var j = i;
-	while (j < len && isStyleSpaceCode(str.charCodeAt(j))) {
+	while (j < len && isSpaceCode(str.charCodeAt(j))) {
 		j++;
 	};
 	return str.charCodeAt(j) == 61 ? i - start : 0;
@@ -191,12 +216,12 @@ var stylePropertyLengthAt = function(str,start) {
 
 var canStartStyleSelector = function(str,chr) {
 	var code = chr.charCodeAt(0);
-	if (isStyleWordCode(code) || code == 94 || code == 37 || code == 42 || code == 38 || code == 36 || code == 62 || code == 47 || code == 46 || code == 91 || code == 64 || code == 33) {
+	if (isWordCode(code) || code == 94 || code == 37 || code == 42 || code == 38 || code == 36 || code == 62 || code == 47 || code == 46 || code == 91 || code == 64 || code == 33) {
 		return true;
 	};
 	if (code == 35) {
 		let next = str.charCodeAt(1);
-		return isStyleWordCode(next) || next == 45;
+		return isWordCode(next) || next == 45;
 	};
 	return code == 58 && str.charCodeAt(1) == 58;
 };
@@ -217,8 +242,6 @@ var JS_COMMENT = /^\/\*([\s\S]*?)\*\//;
 var INLINE_COMMENT = /^(\s*)((#[ \t\!]|\/\/(?!\/))(.*)|#[ \t]?(?=\n|$))+/;
 
 var CODE = /^[-=]=>/;
-
-var MULTI_DENT = /^(?:\n[^\n\S]*)+/;
 
 var SIMPLESTR = /^'[^\\']*(?:\\.[^\\']*)*'/;
 
@@ -253,7 +276,6 @@ var COMPOUND_ASSIGN = [
 	'<<=','>>=','>>>=','&=','^=','|=','~=','=<','**=',
 	'=?','~=?','|=?','&=?','^=?'
 ];
-var COMPOUND_ASSIGN_MAP = map$(COMPOUND_ASSIGN);
 
 // Unary tokens.
 var UNARY = ['!','~','NEW','TYPEOF','DELETE'];
@@ -261,19 +283,21 @@ var UNARY_MAP = map$(UNARY);
 
 // Logical tokens.
 var LOGIC = ['&&','||','??','and','or'];
-var LOGIC_MAP = map$(LOGIC);
 
 // Bit-shifting tokens.
 var SHIFT = ['<<','>>','>>>'];
-var SHIFT_MAP = map$(SHIFT);
 
 // Comparison tokens.
 var COMPARE = ['===','!==','==','!=','<','>','<=','>=','===','!==','&','|','^','!&'];
-var COMPARE_MAP = map$(COMPARE);
 
 // Mathematical tokens.
 var MATH = ['*','/','%','∪','∩','√'];
-var MATH_MAP = map$(MATH);
+
+// Classify ordinary operators in one lookup, after context-specific overrides.
+var OPERATOR_TYPES = Object.create(null);
+for (let [type,values] of Object.entries({MATH,COMPARE,COMPOUND_ASSIGN,UNARY,SHIFT,LOGIC})) {
+	for (let value of values) OPERATOR_TYPES[value] = type;
+};
 
 // Relational tokens that are negatable with `not` prefix.
 var RELATION = ['IN','OF','INSTANCEOF','ISA'];
@@ -326,7 +350,6 @@ var TAG_DECLARATION_PREFIX_MAP = map$(['global','declare','local','extend','abst
 var PROPERTY_ACCESS_PREV_MAP = map$(['IDENTIFIER',')','}',']','NUMBER']);
 var SYMBOL_STRING_PREV_MAP = map$(['(','[','=']);
 var SPLAT_PREV_VALUE_MAP = map$([',','(','[','{','|','\n','\t']);
-var AMPER_REF_TIGHT_TOKENS = map$(['COMPARE','.','(','[']);
 
 function LexerError(message,file,line){
 	this.message = message;
@@ -340,7 +363,7 @@ subclass$(LexerError,SyntaxError);
 
 var last = function(array,back) {
 	if(back === undefined) back = 0;
-	return array[array.length - back - 1];
+	return back < array.length ? array[array.length - back - 1] : undefined;
 };
 
 var countLineBreaks = function(str) {
@@ -399,8 +422,9 @@ Lexer.prototype.reset = function (){
 	// should rather make it like a statemachine that moves from CLASS_DEF to CLASS_BODY etc
 	// Things should compile differently when you are in a CLASS_BODY than when in a DEF_BODY++
 	
-	this._indentStyle = '\t';
 	this._inTag = false;
+	this._contextLexer = null;
+	this._contextPop = null;
 	this._inStyle = 0;
 	
 	this._tokens = []; // Stream of parsed tokens in the form `['TYPE', value, line]`.
@@ -465,7 +489,6 @@ Lexer.prototype.tokenize = function (code,o,script){
 	this._opts = o;
 	this._locOffset = o.loc || 0;
 	this._platform = o.platform || o.target;
-	this._indentStyle = '\t';
 	
 	// if the very first line is indented, take this as a gutter
 	if (m = code.match(/^([\ \t]*)[^\n\s\t]/)) {
@@ -509,15 +532,12 @@ Lexer.prototype.parse = function (code){
 	this._loc = this._locOffset + i;
 	
 	while (this._chunk = code.slice(i)){
-		let ctx = this._context;
-		if (ctx && ctx.pop) {
-			if (ctx.pop.test(this._chunk)) {
-				this.popEnd();
-			};
-		};
-		
-		// we should let the current context decide which methods to call
-		pi = (ctx && ctx.lexer && ctx.lexer.call(this)) || (this._end == 'TAG' && this.tagDefContextToken()) || (this._inTag && this.tagContextToken()) || (this._inStyle2 && this.lexStyleBody()) || this.basicContext();
+		let lex = this._contextLexer;
+		if (this._contextPop && this._contextPop.test(this._chunk)) this.popEnd();
+		pi = (lex && lex.call(this)) ||
+			(this._end == 'TAG' && this.tagDefContextToken()) ||
+			(this._inTag && this.tagContextToken()) ||
+			this.basicContext();
 		i += pi;
 		this._loc = this._locOffset + i;
 	};
@@ -526,66 +546,67 @@ Lexer.prototype.parse = function (code){
 };
 
 Lexer.prototype.basicContext = function (){
-	var chr = this._chunk.charAt(0);
-
 	if (this._end == '%') {
 		return this.selectorToken() || this.symbolToken() || this.identifierToken() || this.whitespaceToken() || this.lineToken() || this.commentToken() || this.heredocToken() || this.tagToken() || this.stringToken() || this.numberToken() || this.regexToken() || this.literalToken() || 0;
 	};
 
-	switch (chr) {
+	var code = this._chunk.charCodeAt(0);
+	if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code == 95) {
+		return this.identifierToken();
+	};
+	if (code >= 48 && code <= 57) {
+		return this.numberToken();
+	};
+
+	switch (this._chunk[0]) {
 		case ' ':
 		case '\t': {
-			return this.whitespaceToken() || this.commentToken() || this.literalToken() || 0;
+			return this.whitespaceToken() || this.commentToken() || this.literalToken();
 		}
 		case '\n': {
-			return this.whitespaceToken() || this.lineToken() || this.commentToken() || this.literalToken() || 0;
+			return this.whitespaceToken() || this.lineToken() || this.commentToken() || this.literalToken();
 		}
 		case '$':
 		case '%': {
-			return this.selectorToken() || this.identifierToken() || this.literalToken() || 0;
+			return this.selectorToken() || this.identifierToken() || this.literalToken();
 		}
 		case '#': {
-			return this.identifierToken() || this.commentToken() || this.literalToken() || 0;
+			return this.identifierToken() || this.commentToken() || this.literalToken();
 		}
 		case '@': {
-			return this.identifierToken() || this.literalToken() || 0;
+			return this.identifierToken() || this.literalToken();
 		}
 		case ':': {
-			return this.symbolToken() || this.literalToken() || 0;
+			return this.symbolToken() || this.literalToken();
 		}
 		case '"':
 		case "'": {
-			return this.heredocToken() || this.stringToken() || this.literalToken() || 0;
+			return (this._chunk[1] == this._chunk[0] && this.heredocToken()) || this.stringToken() || this.literalToken();
 		}
 		case '`': {
-			return this.stringToken() || this.literalToken() || 0;
+			return this.stringToken() || this.literalToken();
 		}
 		case '/': {
-			return this.commentToken() || this.regexToken() || this.literalToken() || 0;
+			return this.commentToken() || this.regexToken() || this.literalToken();
 		}
 		case '<': {
-			return this.tagToken() || this.literalToken() || 0;
+			return this.tagToken() || this.literalToken();
 		}
-		case '.':
+		case '.': {
+			let next = this._chunk.charCodeAt(1);
+			if (next >= 48 && next <= 57) return this.numberToken();
+			return this.literalToken();
+		}
 		case '-': {
-			return this.numberToken() || this.literalToken() || 0;
+			return this.numberToken() || this.literalToken();
 		}
 	};
 
-	var code = chr.charCodeAt(0);
-	if ((code > 127 || code == 11 || code == 12 || code == 13) && WHITESPACE.test(this._chunk)) {
-		return this.whitespaceToken() || this.commentToken() || this.literalToken() || 0;
+	if (isSpaceCode(code)) {
+		return this.whitespaceToken() || this.commentToken() || this.literalToken();
 	};
 
-	if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || chr == '_') {
-		return this.identifierToken() || this.literalToken() || 0;
-	};
-
-	if (code >= 48 && code <= 57) {
-		return this.numberToken() || this.literalToken() || 0;
-	};
-
-	return this.literalToken() || 0;
+	return this.literalToken();
 };
 
 Lexer.prototype.prevChars = function (n){
@@ -598,7 +619,7 @@ Lexer.prototype.moveCaret = function (i){
 };
 
 Lexer.prototype.context = function (){
-	return this._ends[this._ends.length - 1];
+	return last(this._ends);
 };
 
 Lexer.prototype.inContext = function (key){
@@ -611,7 +632,6 @@ Lexer.prototype.pushEnd = function (val,ctx){
 	this._ends.push(val);
 	this._contexts.push(this._context = (ctx || {}));
 	this._end = val;
-	this.refreshScope();
 	
 	if (ctx && (ctx.closeType == 'STYLE_END' || ctx.style)) {
 		ctx.lexer = this.lexStyleBody;
@@ -624,6 +644,7 @@ Lexer.prototype.pushEnd = function (val,ctx){
 		ctx.style = true;
 	};
 	
+	this.refreshScope();
 	if (ctx && ctx.id) {
 		ctx.start = new Token(ctx.id + '_START',val,this._last.region()[1],0);
 		this._tokens.push(ctx.start);
@@ -633,7 +654,7 @@ Lexer.prototype.pushEnd = function (val,ctx){
 
 Lexer.prototype.popEnd = function (val){
 	var popped = this._ends.pop();
-	this._end = this._ends[this._ends.length - 1];
+	this._end = last(this._ends);
 	
 	// automatically adding a closer if this is defined
 	var ctx = this._context;
@@ -649,7 +670,7 @@ Lexer.prototype.popEnd = function (val){
 	};
 	
 	this._contexts.pop();
-	this._context = this._contexts[this._contexts.length - 1];
+	this._context = last(this._contexts);
 	this.dropTernaries(this._ends.length + 1);
 	
 	this.refreshScope();
@@ -675,9 +696,10 @@ Lexer.prototype.dropTernaries = function (depth){
 };
 
 Lexer.prototype.refreshScope = function (){
-	var ctx0 = this._ends[this._ends.length - 1];
-	var ctx1 = this._ends[this._ends.length - 2];
-	return this._inTag = ctx0 == 'TAG_END' || (ctx1 == 'TAG_END' && ctx0 == 'OUTDENT');
+	// Resolve context hooks once per stack change.
+	this._contextLexer = this._context && this._context.lexer;
+	this._contextPop = this._context && this._context.pop;
+	return this._inTag = this._end == 'TAG_END' || (this._end == 'OUTDENT' && last(this._ends,1) == 'TAG_END');
 };
 
 Lexer.prototype.queueScope = function (val){
@@ -732,44 +754,19 @@ Lexer.prototype.tagContextToken = function (){
 	let chr = this._chunk[0];
 	let chr2 = this._chunk[1];
 	
-	// let m = TAG_PART.exec(@chunk)
-	let m = /^([A-Za-z\_\-\$\%\#][\w\-\$]*(\:[A-Za-z\_\-\$]+)*)/.exec(this._chunk); // (\:[A-Za-z\_][\w\-]*)
-	
-	if (m) { // and false
-		let tok = m[1];
-		let typ = 'TAG_LITERAL';
-		let len = m[0].length;
-		
-		if (tok == 'self' && this._lastVal == '<') {
-			typ = 'SELF';
-		};
-		
-		if (chr == '$' && (this._lastTyp == 'TAG_TYPE' || this._lastTyp == 'TAG_START')) {
-			typ = 'TAG_REF';
-		};
-		
-		if (chr == '%') {
-			typ = 'CSS_MIXIN';
-		};
-		
-		if (chr == '#') {
-			typ = 'TAG_SYMBOL_ID';
-			if (tok.length == 1) {
-				return 0;
-			};
-		};
-		
-		this.token(typ,tok,len);
-		return len;
+	// Leave >= and shifts to the operator matcher.
+	if (chr == '>' && chr2 != '=' && chr2 != '>') {
+		this.pair('TAG_END');
+		this.token('TAG_END','>',1);
+		return 1;
 	};
-	
 	if (chr == '/' && chr2 == '>') {
 		this.token("TAG_END",'/>',2);
 		this.pair('TAG_END');
 		return 2;
 	};
 	
-	if (chr == '%' || chr == ':' || chr == '.' || chr == '@') {
+	if (chr == ':' || chr == '.' || chr == '@') {
 		this.token(("T" + chr),chr,1);
 		
 		if (chr == '.' && (!chr2 || TSC_CARET_BEFORE[chr2]) && this._platform == 'tsc') {
@@ -778,23 +775,39 @@ Lexer.prototype.tagContextToken = function (){
 		return 1;
 	} else if (chr == ' ' || chr == '\n' || chr == '\t') {
 		// add whitespace inside tag
-		let m = /^[\n\s\t]+/.exec(this._chunk);
-		this.token('TAG_WS',m[0],m[0].length);
-		return m[0].length;
-	} else if (chr == '=' && this._chunk[1] != '>') {
+		let len = matchLength(TAG_WHITESPACE,this._chunk);
+		this.token('TAG_WS',this._chunk.slice(0,len),len);
+		return len;
+	} else if (chr == '=' && chr2 != '>') {
 		this.token('=','=',1);
-		this.pushEnd('TAG_ATTR',{id: 'VALUE',pop: /^([\s\n\>]|\/\>)/});
+		this.pushEnd('TAG_ATTR',{id: 'VALUE',pop: TAG_ATTR_END});
 		return 1;
 	};
-	return 0;
+
+	let len = matchLength(TAG_LITERAL,this._chunk);
+	if (!len || (chr == '#' && len == 1)) return 0;
+	let tok = this._chunk.slice(0,len);
+	let typ = 'TAG_LITERAL';
+	if (tok == 'self' && this._lastVal == '<') {
+		typ = 'SELF';
+	} else if (chr == '$' && (this._lastTyp == 'TAG_TYPE' || this._lastTyp == 'TAG_START')) {
+		typ = 'TAG_REF';
+	} else if (chr == '%') {
+		typ = 'CSS_MIXIN';
+	} else if (chr == '#') {
+		typ = 'TAG_SYMBOL_ID';
+	};
+	this.token(typ,tok,len);
+	return len;
 };
 
 Lexer.prototype.tagDefContextToken = function (){
 	// console.log "tagContextToken"
 	var match;
-	if (match = TAG_TYPE.exec(this._chunk)) {
-		this.token('TAG_TYPE',match[0],match[0].length);
-		return match[0].length;
+	let len = matchLength(TAG_TYPE,this._chunk);
+	if (len) {
+		this.token('TAG_TYPE',this._chunk.slice(0,len),len);
+		return len;
 	};
 	
 	if (match = TAG_ID.exec(this._chunk)) {
@@ -935,7 +948,7 @@ Lexer.prototype.lexStyleRule = function (offset,force){
 		this._indents.push(1);
 		this._outdebt = this._indebt = 0;
 		this.token('INDENT',"1",0,1);
-		this.pushEnd('OUTDENT',{lexer: this.lexStyleBody,opener: seltoken,style: true});
+		this.pushEnd('OUTDENT',{opener: seltoken,style: true});
 		this._indent++;
 		return len;
 	};
@@ -945,16 +958,17 @@ Lexer.prototype.lexStyleRule = function (offset,force){
 
 Lexer.prototype.lexStyleBody = function (){
 	if (this._end == '%') { return 0 };
-	// return 0
 	let chr = this._chunk[0];
+	let code = this._chunk.charCodeAt(0);
+	if (isSpaceCode(code)) return 0;
 	var m;
-	
+
 	let styleprop = stylePropertyLengthAt(this._chunk);
 	let ltyp = this._lastTyp;
 	
 	if (!styleprop && (ltyp == 'TERMINATOR' || ltyp == 'INDENT') && canStartStyleSelector(this._chunk,chr)) {
-		let sel = this.findBalancedSelector(this._chunk);
-		if (sel) { return this.lexStyleRule(0) };
+		let len = this.lexStyleRule(0);
+		if (len) return len;
 	};
 	
 	if (styleprop) {
@@ -963,7 +977,7 @@ Lexer.prototype.lexStyleBody = function (){
 		return styleprop;
 	};
 	
-	if (chr[0] == '#' && (m = STYLE_HEX.exec(this._chunk))) {
+	if (chr == '#' && (m = STYLE_HEX.exec(this._chunk))) {
 		let next = this._chunk[m[0].length];
 		let typ = (next == '(') ? 'COLORMIX' : 'COLOR';
 		this.token(typ,m[0],m[0].length);
@@ -976,7 +990,7 @@ Lexer.prototype.lexStyleBody = function (){
 		return 1;
 	};
 	
-	if (m = STYLE_NUMERIC.exec(this._chunk)) {
+	if (((code >= 48 && code <= 57) || chr == '.' || chr == '-') && (m = STYLE_NUMERIC.exec(this._chunk))) {
 		let len = m[0].length;
 		let typ = 'NUMBER';
 		
@@ -992,12 +1006,12 @@ Lexer.prototype.lexStyleBody = function (){
 		};
 		this.token(typ,m[0],len);
 		return len;
-	} else if (m = STYLE_URL.exec(this._chunk)) {
+	} else if (chr == 'u' && (m = STYLE_URL.exec(this._chunk))) {
 		// console.log 'matching style url',m
 		let len = m[0].length;
 		this.token('CSSURL',m[0],len);
 		return m[0].length;
-	} else if (m = STYLE_IDENTIFIER.exec(this._chunk)) {
+	} else if ((isWordCode(code) || chr == '-' || chr == '$') && (m = STYLE_IDENTIFIER.exec(this._chunk))) {
 		let id = 'CSSIDENTIFIER';
 		let val = m[0];
 		let len = val.length;
@@ -1032,42 +1046,23 @@ Lexer.prototype.importsToken = function (){
 };
 
 Lexer.prototype.tagToken = function (){
-	var match, ary;
-	if (!(match = TAG.exec(this._chunk))) { return 0 };
-	var ary = iter$(match);var input = ary[0],type = ary[1],identifier = ary[2];
-	
-	
-	if (type == '<') {
-		if (TYPE_GENERICS_AFTER.test(this.prevChars(1) || '')) {
-			return 0;
+	if (!TAG.test(this._chunk) || TYPE_GENERICS_AFTER.test(this.prevChars(1) || '')) return 0;
+	this.token('TAG_START','<',1);
+	this.pushEnd(INVERSES.TAG_START,{i: this._tokens.length - 1});
+
+	// Keep the existing 40-character lookahead for tag types.
+	let len = matchLength(TAG_TYPE,this._chunk.slice(1,41));
+	if (len) {
+		let next = this._chunk[len + 1];
+		let type = this._chunk.slice(1,len + 1);
+		if (type != 'self' && next != '{' && next != '-') {
+			this.token('TAG_TYPE',type,len,1);
+			return len + 1;
 		};
-		// if @last and !@last:spaced and @lastTyp != 'TERMINATOR' and @lastTyp != 'INDENT'
-		//	return 0
-		
-		this.token('TAG_START','<',1);
-		this.pushEnd(INVERSES.TAG_START,{i: this._tokens.length - 1});
-		
-		if (match = TAG_TYPE.exec(this._chunk.substr(1,40))) {
-			let next = this._chunk[match[0].length + 1];
-			
-			if (match[0] != 'self' && (next != '{' && next != '-')) {
-				this.token('TAG_TYPE',match[0],match[0].length,1);
-				return input.length + match[0].length;
-			};
-		} else if (this._chunk[1] == '>') {
-			this.token('TAG_TYPE','fragment',0,0);
-		};
-		
-		if (identifier) {
-			if (identifier.substr(0,1) == '{') {
-				return type.length;
-			} else {
-				this.token('TAG_NAME',input.substr(1),0);
-			};
-		};
+	} else if (this._chunk[1] == '>') {
+		this.token('TAG_TYPE','fragment',0,0);
 	};
-	
-	return input.length;
+	return 1;
 };
 
 Lexer.prototype.selectorToken = function (){
@@ -1252,18 +1247,33 @@ Lexer.prototype.isTagDeclarationKeyword = function (){
 // referenced as property names here, so you can still do `jQuery.is()` even
 // though `is` means `===` otherwise.
 Lexer.prototype.identifierToken = function (){
-	var ary;
-	var match;
+	var idlen = matchLength(IDENTIFIER,this._chunk);
+	if (!idlen) return 0;
+	var id = this._chunk.slice(0,idlen);
 	var typ;
-	
-	if (!(match = IDENTIFIER.exec(this._chunk))) {
-		return 0;
+	switch (id[0]) {
+		case '@': typ = id[1] == '@' ? '@@' : '@'; break;
+		case '#': typ = id[1] == '#' ? '##' : '#'; break;
+		case '%': typ = '%'; break;
+		case '$': if (idlen > 1 && id[1] != '?') typ = '$'; break;
 	};
-	
-	var ary = iter$(match);var input = ary[0],id = ary[1],typ = ary[2],m3 = ary[3],m4 = ary[4],colon = ary[5];
+	var end = skipHorizontalSpace(this._chunk,idlen);
+	var len = this._chunk[end] == ':' ? end + 1 : idlen;
+	var keyword = IDENTIFIER_TYPES.get(id);
+	var lastTyp = this._lastTyp;
+
+	// A plain name can still be a catch binding, a unit or a protected member.
+	if (!typ && len == idlen && keyword === undefined &&
+		lastTyp != 'CATCH' && lastTyp != 'NUMBER' && lastTyp != ')' && this._lastVal != 'protected') {
+		this.token('IDENTIFIER',id,idlen);
+		return idlen;
+	};
+	return this.contextualIdentifier(id,typ,len,keyword);
+};
+
+Lexer.prototype.contextualIdentifier = function (id,typ,len,keyword){
 	var idlen = id.length;
-	
-	// What is the logic here?
+	var colon = len > idlen;
 	if (id === 'own' && this.lastTokenType() == 'FOR') {
 		this.token('OWN',id,id.length);
 		return id.length;
@@ -1289,9 +1299,9 @@ Lexer.prototype.identifierToken = function (){
 		return idlen;
 	};
 
-	if (id == 'css' && (/css\s\:\:/).exec(this._chunk)) {
-		input = id + ' ';
-		colon = null;
+	if (id == 'css' && /css\s::/.test(this._chunk)) {
+		len = idlen + 1;
+		colon = false;
 		forcedIdentifier = false;
 	};
 	
@@ -1337,22 +1347,10 @@ Lexer.prototype.identifierToken = function (){
 		typ = 'IDENTIFIER';
 	};
 	
-	if (typ == 'IDENTIFIER' && !colon && !KEYWORD_CANDIDATE_MAP[id] && !SPECIAL_IDENTIFIER_MAP[id] && lastTyp != 'CATCH' && !(lastTyp == 'IDENTIFIER' && this._lastVal == 'protected') && !((lastTyp == 'NUMBER' || lastTyp == ')') && prev && !prev.spaced) && this._end != 'IMPORT' && this._end != 'EXPORT' && lastTyp != 'IMPORT') {
-		this.token('IDENTIFIER',id,idlen);
-		return idlen;
-	};
-
 	var ctx0 = this._end;
 
-	// this catches all
-	if (!forcedIdentifier && KEYWORD_CANDIDATE_MAP[id] && (isKeyword = this.isKeyword(id,this._chunk[id.length]))) {
-		// (id in JS_KEYWORDS or id in IMBA_KEYWORDS)
-		
-		if (typeof isKeyword == 'string') {
-			typ = isKeyword;
-		} else {
-			typ = id.toUpperCase();
-		};
+	if (!forcedIdentifier && keyword && (isKeyword = this.isKeyword(id,this._chunk[idlen]))) {
+		typ = typeof isKeyword == 'string' ? isKeyword : keyword;
 		
 		if (typ == 'MODULE') {
 			if (!(/^module [a-zA-Z]/).test(this._chunk) || ctx0 == 'TAG_ATTR') {
@@ -1459,16 +1457,7 @@ Lexer.prototype.identifierToken = function (){
 			}
 		};
 	};
-	
-	// prev = last @tokens
-	var len = input.length;
-	
-	// if typ == 'CONST' or typ == 'LET'
-	//	if @lastVal == 'global' or @lastVal == 'declare'
-	//		tTs(prev,@lastVal.toUpperCase)
-	
-	
-	// should be strict about the order, check this manually instead
+
 	if (typ == 'CLASS' || typ == 'DEF' || typ == 'TAG' || typ == "PROP" || typ == 'CSS' || typ == 'SWITCH') {
 		this.queueScope(typ);
 	};
@@ -1541,18 +1530,9 @@ Lexer.prototype.identifierToken = function (){
 		typ = 'UNIT';
 	};
 	
-	if (colon) {
-		this.token(typ,id,idlen);
-		var colonOffset = colon.indexOf(':');
-		
-		this.moveCaret(idlen + colonOffset);
-		
-		this.token(':',':',1);
-		this.moveCaret(-(idlen + colonOffset));
-	} else {
-		this.token(typ,id,idlen);
-	};
-	
+	this.token(typ,id,idlen);
+	if (colon) this.token(':',':',1,len - 1);
+
 	if (typ == 'CSS') {
 		return len + this.lexStyleRule(len,true);
 	};
@@ -1591,21 +1571,18 @@ Lexer.prototype.numberToken = function (){
 };
 
 Lexer.prototype.symbolToken = function (){
-	var match,symbol,prev;
-	if (!(match = SYMBOL.exec(this._chunk))) { return 0 };
-	symbol = match[0];
-	prev = last(this._tokens);
-	
-	if (!prev || prev.spaced || SYMBOL_STRING_PREV_MAP[this._prevVal] == 1) {
-		let sym = helpers.dashToCamelCase(symbol.slice(1));
-		this.token('STRING','"' + sym + '"',match[0].length);
-		return match[0].length;
-	};
-	return 0;
+	var prev = last(this._tokens);
+	if (prev && !prev.spaced && !SYMBOL_STRING_PREV_MAP[this._prevVal]) return 0;
+	var match = SYMBOL.exec(this._chunk);
+	if (!match) return 0;
+	var symbol = match[0];
+	var sym = helpers.dashToCamelCase(symbol.slice(1));
+	this.token('STRING','"' + sym + '"',symbol.length);
+	return symbol.length;
 };
 
 Lexer.prototype.escapeStr = function (str,heredoc,q){
-	str = str.replace(MULTILINER,(heredoc ? '\\n' : ''));
+	if (str.includes('\n')) str = str.replace(MULTILINER,(heredoc ? '\\n' : ''));
 	if (q) {
 		var r = RegExp(("\\\\[" + q + "]"),"g");
 		str = str.replace(r,q);
@@ -1670,7 +1647,6 @@ Lexer.prototype.stringToken = function (){
 	
 	};
 	
-	this.moveHead(string);
 	return string.length;
 };
 
@@ -1700,7 +1676,6 @@ Lexer.prototype.heredocToken = function (){
 		this.token('STRING',this.makeString(doc,quote,true),0);
 	};
 	
-	this.moveHead(heredoc);
 	return heredoc.length;
 };
 
@@ -1791,7 +1766,6 @@ Lexer.prototype.commentToken = function (){
 		this.token('TERMINATOR','\n'); // auto? really?
 	};
 	
-	this.moveHead(comment);
 	return comment.length;
 };
 
@@ -1806,7 +1780,6 @@ Lexer.prototype.regexToken = function (){
 	
 	if (match = HEREGEX.exec(this._chunk)) {
 		length = this.heregexToken(match);
-		this.moveHead(match[0]);
 		return length;
 	};
 	
@@ -1844,18 +1817,21 @@ Lexer.prototype.heregexToken = function (match){
 // Keeps track of the level of indentation, because a single outdent token
 // can close multiple indents, so we need to know how far in we happen to be.
 Lexer.prototype.lineToken = function (){
-	var gutter;
-	var match;
-	
-	if (!(match = MULTI_DENT.exec(this._chunk))) { return 0 };
-	
-	var indent = match[0];
-	var brCount = this.moveHead(indent);
-
+	// Scan once for the end of the indentation and the final line's prefix.
+	var chunk = this._chunk;
+	if (chunk.charCodeAt(0) != 10) return 0;
+	var end = 1, start = 1, brCount = 1;
+	while (end < chunk.length) {
+		let code = chunk.charCodeAt(end);
+		if (!isSpaceCode(code)) break;
+		if (code == 10) {
+			brCount++;
+			start = end + 1;
+		};
+		end++;
+	};
+	var indent = chunk.slice(0,end);
 	this._seenFor = false;
-	// reset column as well?
-	var prev = last(this._tokens,1);
-	let whitespace = indent.substr(indent.lastIndexOf('\n') + 1);
 	var noNewlines = this.unfinished();
 
 	// a loop header can span physical lines - via unfinished expressions or
@@ -1868,67 +1844,30 @@ Lexer.prototype.lineToken = function (){
 		return 0;
 	};
 	
-	// decide the general line-prefix by the very first line with characters
-	
-	// if gutter is undefined - we create it on the very first chance we have
-	if (this._state.gutter == undefined) {
-		this._state.gutter = whitespace;
-	};
-	
-	// if we have a gutter -- remove it
-	if (gutter = this._state.gutter || this._opts.gutter) {
-		if (whitespace.indexOf(gutter) == 0) {
-			whitespace = whitespace.slice(gutter.length);
-		} else if (this._chunk[indent.length] === undefined) {
-			true;
-		} else {
+	if (this._state.gutter == undefined) this._state.gutter = indent.slice(start);
+	var gutter = this._state.gutter || this._opts.gutter;
+	if (gutter) {
+		if (indent.startsWith(gutter,start)) {
+			start += gutter.length;
+		} else if (end < chunk.length) {
 			this.error('incorrect indentation');
 		};
-		
-		// should throw error otherwise?
 	};
-	
-	var size = whitespace.length;
-	
-	if (this._opts.dropIndentation) {
-		return size;
-	};
-	
-	if (size > 0) {
-		// seen indent?
-		
-		if (!this._indentStyle) {
-			this._opts.indent = this._indentStyle = whitespace;
-			this._indentRegex = new RegExp(whitespace,'g');
+
+	var size = end - start;
+	if (this._opts.dropIndentation) return size;
+
+	for (let i = start; i < end; i++) {
+		if (indent.charCodeAt(i) != 9) {
+			this._loc += start;
+			this.token('INDENT',indent.slice(start),size);
+			this.error("Use tabs for indentation",{
+				offset: this._loc + i - start,
+				length: end - i
+			});
 		};
-		
-		let indentSize = 0;
-		let offset = 0;
-		let offsetLoc = this._loc;
-		
-		while (true){
-			let idx = whitespace.indexOf(this._indentStyle,offset);
-			if (idx == offset) {
-				indentSize++;
-				offset += this._indentStyle.length;
-			} else if (offset == whitespace.length) {
-				break;
-			} else {
-				// workaround to report correct location
-				this._loc += indent.length - whitespace.length;
-				let start = this._loc;
-				this.token('INDENT',whitespace,whitespace.length);
-				
-				this.error("Use tabs for indentation",{
-					offset: start + offset,
-					length: whitespace.length - offset
-				});
-			};
-		};
-		
-		size = indentSize;
 	};
-	
+
 	if ((size - this._indebt) == this._indent) {
 		this._scopes.length = this._indents.length;
 		
@@ -1972,65 +1911,50 @@ Lexer.prototype.lineToken = function (){
 		this.pushEnd('OUTDENT',{opener: this._last});
 		this._outdebt = this._indebt = 0;
 		this.addLinebreaks(brCount);
-	} else if (true) {
+	} else {
 		this._indebt = 0;
-		
 		let moveOut = this._indent - size;
-		let currIndent = this._indent;
-		let useTabs = this._indentStyle == '\t';
-		let lines = indent.replace().split('\n');
-		
-		let levels = [];
-		let k = lines.length;
-		let lvl = 0;
-		while (k > 0){
-			let ln = lines[--k];
-			let lnlvl = useTabs ? ln.length : ln.replace(this._indentRegex,'\t').length;
-			if (lnlvl > lvl) {
-				lvl = lnlvl;
-			};
-			
-			levels[k] = lvl;
-		};
-		
-		levels[0] = currIndent;
-		
-		// TODO track position as well
-		
-		let i = 0;
-		let toks = [];
-		let pre = "";
-		for (let idx = 0, items = iter$(lines), len = items.length; idx < len; idx++) {
-			let lvl = levels[idx];
-			
-			while (currIndent > lvl){
-				if (pre) {
-					this.terminatorToken(pre);
-					pre = "";
-				} else {
-					this.terminatorToken('');
-				};
-				
-				moveOut--;
+		if (brCount == 1 && !gutter && moveOut > 0) {
+			// The first newline closes the inner statement. Each level gets
+			// a terminator before its outdent, then the outer line resumes.
+			for (let i = 0; i < moveOut; i++) {
+				this.terminatorToken(i == 0 ? '\n' : '');
 				this.outdentToken(1,true);
-				currIndent--;
 			};
-			
-			pre += '\n' + items[idx];
-		};
-		
-		if (pre) {
-			this.terminatorToken(pre);
-		};
-		
-		while (moveOut > 0){
-			this.outdentToken(1,true);
-			moveOut--;
+			this.terminatorToken(indent);
+		} else {
+			this.outdentLines(indent,moveOut);
 		};
 	};
-	
+
 	this._indent = size;
 	return indent.length;
+};
+
+// Preserve blank lines at their original indentation levels.
+Lexer.prototype.outdentLines = function (indent,moveOut){
+	let lines = indent.split('\n');
+	let levels = [];
+	let level = 0;
+	for (let i = lines.length - 1; i > 0; i--) {
+		level = Math.max(level,lines[i].length);
+		levels[i] = level;
+	};
+
+	let currIndent = this._indent;
+	let pre = '\n';
+	for (let i = 1; i < lines.length; i++) {
+		while (currIndent > levels[i]) {
+			this.terminatorToken(pre);
+			pre = '';
+			this.outdentToken(1,true);
+			moveOut--;
+			currIndent--;
+		};
+		pre += '\n' + lines[i];
+	};
+	this.terminatorToken(pre);
+	while (moveOut-- > 0) this.outdentToken(1,true);
 };
 
 // Record an outdent token or multiple tokens, if we happen to be moving back
@@ -2096,22 +2020,17 @@ Lexer.prototype.outdentToken = function (moveOut,noNewlines,newlineCount){
 // Matches and consumes non-meaningful whitespace. tokid the previous token
 // as being "spaced", because there are some cases where it makes a difference.
 Lexer.prototype.whitespaceToken = function (type){
-	var match,nline,prev;
-	if (!((match = WHITESPACE.exec(this._chunk)) || (nline = this._chunk.charAt(0) === '\n'))) { return 0 };
-	prev = last(this._tokens);
-	
-	// FIX - why oh why?
-	if (prev) {
-		if (match) {
-			prev.spaced = true;
-			// prev.@s = match[0]
-			// console.log 'whitespace',JSON.stringify(match[0]),prev
-			return match[0].length;
-		} else {
-			prev.newLine = true;
-			return 0;
-		};
+	var prev = last(this._tokens);
+	if (!prev) return 0;
+	var chunk = this._chunk;
+	var code = chunk.charCodeAt(0);
+	if (code == 10) {
+		prev.newLine = true;
+		return 0;
 	};
+	if (!isSpaceCode(code)) return 0;
+	prev.spaced = true;
+	return skipHorizontalSpace(chunk,1);
 };
 
 Lexer.prototype.moveHead = function (str){
@@ -2199,34 +2118,88 @@ Lexer.prototype.suppressNewlines = function (){
 // here. `;` and newlines are both treated as a `TERMINATOR`, we distinguish
 // parentheses that indicate a method call from regular parentheses, and so on.
 Lexer.prototype.literalToken = function (){
-	var match,value;
-	if (match = OPERATOR.exec(this._chunk)) {
-		value = match[0];
-		if (CODE.test(value)) this.tagParameters();
-	} else {
-		value = this._chunk.charAt(0);
+	// Handle punctuation and pairs without running the operator matcher.
+	var value = this._chunk[0];
+	var prev = last(this._tokens);
+	var tokid = value;
+	switch (value) {
+		case ':':
+			if (this._chunk[1] == ':') return this.operatorToken();
+			if (this._end == 'TAG_RULE') tokid = 'T:';
+			else this.closeTernary();
+			break;
+		case ',':
+			if (this._end == 'IMPORT') tokid = 'IMPORT_COMMA';
+			break;
+		case '.':
+			if (this._chunk[1] == '.') return this.operatorToken();
+			if (prev && prev._value == '&' && !prev.spaced) prev._type = 'AMPER_REF';
+			break;
+		case '(':
+		case '[':
+		case '{': {
+			let pt = prev && prev._type;
+			if ((value == '(' && pt == 'T.') || (value == '[' && this._inTag)) {
+				tokid = 'STYLE_START';
+			} else if (value == '(' && this._inTag && pt != '=' && prev.spaced) {
+				this.token(',',',');
+			} else if (prev && !prev.spaced) {
+				if (value == '{' && (pt == 'IDENTIFIER' || pt == '#')) {
+					tokid = '{{';
+				} else if (value == '(' && CALLABLE_MAP[pt]) {
+					tokid = 'CALL_START';
+				} else if (value == '(' && pt == 'DO') {
+					tokid = 'BLOCK_PARAM_START';
+				} else if (value == '[' && INDEXABLE_MAP[pt]) {
+					tokid = 'INDEX_START';
+				} else if (prev._value == '&' && value != '{') {
+					prev._type = 'AMPER_REF';
+				};
+			};
+			this.pushEnd(INVERSES[value],{closeType: INVERSES[tokid],i: this._tokens.length});
+			break;
+		}
+		case ')':
+		case ']':
+		case '}': {
+			let ctx = this.pair(value)[1];
+			let opener = ctx.closeType && this._tokens[ctx.i];
+			this.token(ctx.closeType || value,value,1);
+			if (opener) {
+				opener._closer = this._last;
+				opener._closerIndex = this._tokens.length - 1;
+			};
+			return 1;
+		}
+		default:
+			return this.operatorToken();
 	};
-	
-	var end1 = this._ends[this._ends.length - 1];
-	var end2 = this._ends[this._ends.length - 2];
-	
-	var inTag = end1 == 'TAG_END' || end1 == 'OUTDENT' && end2 == 'TAG_END';
-	
+
+	this.token(tokid,value,1);
+	if (value == '.' && this._platform == 'tsc' && (!this._chunk[1] || TSC_CARET_BEFORE[this._chunk[1]])) {
+		this.token('IDENTIFIER','$CARET$',0,1);
+	};
+	return 1;
+};
+
+Lexer.prototype.operatorToken = function (){
+	var match = OPERATOR.exec(this._chunk);
+	var value = match ? match[0] : this._chunk[0];
+	if (match && CODE.test(value)) this.tagParameters();
+
+	var end = this._end;
+
 	var tokid = value;
 	var prev = last(this._tokens);
 	var pt = prev && tT(prev);
 	var pv = prev && tV(prev);
 	var length = value.length;
 	
-	// is this needed?
-	if (value == '=' && prev) {
-		
-		if (pv == '||' || pv == '&&') { // in ['||', '&&']
-			tTs(prev,'COMPOUND_ASSIGN');
-			tVs(prev,pv + '='); // need to change the length as well
-			prev._len = this._loc - prev._loc + value.length;
-			return value.length;
-		};
+	if (value == '=' && (pv == '||' || pv == '&&')) {
+		tTs(prev,'COMPOUND_ASSIGN');
+		tVs(prev,pv + '=');
+		prev._len = this._loc - prev._loc + 1;
+		return 1;
 	};
 	
 	if (value == 'ƒ') {
@@ -2246,7 +2219,7 @@ Lexer.prototype.literalToken = function (){
 			this.pushEnd('|');
 			this.token('BLOCK_PARAM_START',value,1);
 			return length;
-		} else if (end1 == '|') {
+		} else if (end == '|') {
 			this.token('BLOCK_PARAM_END',value,1);
 			this.pair('|');
 			return length;
@@ -2260,29 +2233,10 @@ Lexer.prototype.literalToken = function (){
 		tokid = 'TERMINATOR';
 	};
 	
-	if (value == '(' && pt == 'T.') {
-		tokid = 'STYLE_START';
-	} else if (value == '[' && inTag) {
-		tokid = 'STYLE_START';
-	} else if (value === '(' && inTag && pt != '=' && prev.spaced) { // FIXed
-		// console.log 'spaced before ( in tokid'
-		// FIXME - should rather add a special token like TAG_PARAMS_START
-		this.token(',',',');
-	} else if (value === '->' && inTag) {
+	if (this._inTag && (value == '->' || value == '=>' || value == '/>' || value == '>')) {
 		tokid = 'TAG_END';
 		this.pair('TAG_END');
-	} else if (value === '=>' && inTag) {
-		tokid = 'TAG_END';
-		this.pair('TAG_END');
-	} else if (value === '/>' && inTag) {
-		tokid = 'TAG_END';
-		this.pair('TAG_END');
-	} else if (value === '>' && inTag) {
-		tokid = 'TAG_END';
-		this.pair('TAG_END');
-	} else if (value === 'TERMINATOR' && end1 === 'DEF') {
-		this.closeDef();
-	} else if (value === '&' && this.context() == 'DEF') {
+	} else if (value === '&' && end == 'DEF') {
 		// console.log("okay!")
 		tokid = 'BLOCK_ARG';
 		// change the next identifier instead?
@@ -2292,10 +2246,8 @@ Lexer.prototype.literalToken = function (){
 		tokid = 'SEPARATOR';
 	} else if (value == '*' && this._chunk.charAt(1).match(/[A-Za-z\_\@\[]/) && (prev.spaced || SPLAT_PREV_VALUE_MAP[pv] == 1)) {
 		tokid = "SPLAT";
-	} else if (value == '*' && (this.context() == 'IMPORT' || this.context() == 'EXPORT')) {
-		tokid = ("" + this.context() + "_ALL");
-	} else if (value == ',' && this.context() == 'IMPORT') {
-		tokid = "IMPORT_COMMA";
+	} else if (value == '*' && (end == 'IMPORT' || end == 'EXPORT')) {
+		tokid = end + '_ALL';
 	} else if (value == '!' && prev && !prev.spaced && ((pv == ']' || pv == ')') || (pt == 'IDENTIFIER' || pt == 'SYMBOLID' || pt == 'SUPER'))) {
 		tokid = 'BANG';
 	} else if (value == '&' && this._chunk.match(/^\&\s*[,\)\}\]]/)) {
@@ -2306,66 +2258,12 @@ Lexer.prototype.literalToken = function (){
 		tokid = 'EXP';
 	} else if (value == '%' && (pt == 'NUMBER' || pt == ')') && !prev.spaced) {
 		tokid = 'UNIT';
-	} else if (MATH_MAP[value] == 1) {
-		tokid = 'MATH';
-	} else if (COMPARE_MAP[value] == 1) {
-		tokid = 'COMPARE';
-	} else if (COMPOUND_ASSIGN_MAP[value] == 1) {
-		tokid = 'COMPOUND_ASSIGN';
-	} else if (UNARY_MAP[value] == 1) {
-		tokid = 'UNARY';
-	} else if (SHIFT_MAP[value] == 1) {
-		tokid = 'SHIFT';
-	} else if (LOGIC_MAP[value] == 1) {
-		tokid = 'LOGIC'; // or value is '?' and prev?:spaced
-	} else if (prev && !prev.spaced) {
-		if (value == '{' && pt == 'IDENTIFIER') {
-			tokid = '{{';
-		} else if (value == '{' && pt == '#') {
-			tokid = '{{';
-		};
-		
-		if (value === '(' && CALLABLE_MAP[pt] == 1) {
-			tokid = 'CALL_START';
-		} else if (value === '(' && pt == 'DO') {
-			tokid = 'BLOCK_PARAM_START';
-		} else if (value === '[' && INDEXABLE_MAP[pt] == 1) {
-			tokid = 'INDEX_START';
-			if (pt == '?') { tTs(prev,'INDEX_SOAK') };
-		};
+	} else {
+		tokid = OPERATOR_TYPES[value] || tokid;
 	};
-	
-	if (pv == '&' && pt != 'AMPER_REF') {
-		if (!prev.spaced && AMPER_REF_TIGHT_TOKENS[tokid] == 1) {
-			tTs(prev,pt = 'AMPER_REF');
-		} else if (prev.spaced && tokid == 'COMPARE') {
-			tTs(prev,pt = 'AMPER_REF');
-		};
-	};
-	
-	
-	let opener = null;
-	
-	switch (value) {
-		case '(': 
-		case '{': 
-		case '[': {
-			this.pushEnd(INVERSES[value],{closeType: INVERSES[tokid],i: this._tokens.length});
-			break;
-		}
-		case ')': 
-		case '}': 
-		case ']': {
-			let paired = this.pair(value);
-			if (paired && paired[1].closeType) {
-				tokid = paired[1].closeType;
-				let other = this._tokens[paired[1].i];
-				opener = this._tokens[paired[1].i];
-			};
-			break;
-		}
-	};
-	
+
+	if (pv == '&' && tokid == 'COMPARE') prev._type = 'AMPER_REF';
+
 	if (value == '\\') {
 		tokid = 'TYPE';
 		let annotation = this.findTypeAnnotation(this._chunk.slice(1));
@@ -2374,7 +2272,7 @@ Lexer.prototype.literalToken = function (){
 		};
 	};
 	
-	// Add unspaced <> gemneric annotation?
+	// An unspaced < may begin a generic type annotation.
 	if (value == '<' && TYPE_GENERICS_AFTER.test(this.prevChars(1))) {
 		
 		let typ = this.findTypeAnnotation(this._chunk,true);
@@ -2389,10 +2287,6 @@ Lexer.prototype.literalToken = function (){
 		value = '?.';
 	};
 	
-	if (value == ':' && end1 == 'TAG_RULE') {
-		tokid = 'T:';
-	};
-	
 	if ((tokid == '-' || tokid == '+')) {
 		if (/\w|\(|\$/.test(this._chunk[1]) && (!prev || prev.spaced)) {
 			tokid = tokid + tokid + tokid;
@@ -2401,25 +2295,9 @@ Lexer.prototype.literalToken = function (){
 	
 	if (tokid == '?') {
 		this._ternaries.push(this._ends.length);
-	} else if (tokid == ':') {
-		this.closeTernary();
 	};
 	
 	this.token(tokid,value,value.length);
-	
-	if (opener) {
-		opener._closer = this._last;
-		opener._closerIndex = this._tokens.length - 1;
-	};
-	
-	if (this._platform == 'tsc') {
-		let next = this._chunk[1] || '';
-		if (value == '.' && (!next || TSC_CARET_BEFORE[next])) {
-			this.token('IDENTIFIER','$CARET$',0,1);
-		} else if (value == '@' && (!next || (/[^\$\@\-\.\w]/).test(next)) && false) {
-			this.token('IDENTIFIER','$CARET$',0,1);
-		};
-	};
 	
 	return value.length;
 };
