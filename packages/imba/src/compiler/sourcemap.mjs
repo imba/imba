@@ -1,5 +1,4 @@
 import * as path from 'path';
-import * as util from './helpers.mjs';
 function iter$(a){ return a ? (a.toArray ? a.toArray() : a) : []; };
 // imba$inlineHelpers=1
 // imba$v2=0
@@ -51,107 +50,91 @@ SourceMap.prototype.sourceFiles = function (){
 };
 
 SourceMap.prototype.parse = function (){
-	// var matcher = /\/\*\%\$(\d*)\$\%/
-	var self = this;
-	var matcher = /\/\*\%([\w\|]*)?\$\*\//;
-	var replacer = /^(.*?)\/\*\%([\w\|]*)\$\*\//;
-	var prejs = self._script.js;
-	var lines = self._script.js.split(/\n/g); // what about js?
-	var verbose = self._options.debug;
-	// return self
-	var sourceCode = self.sourceCode();
-	var locmap = util.locationToLineColMap(sourceCode);
-	var append = "";
+	// Collect all markers in a line in one pass. Each marker is removed
+	// from the output, so its generated column excludes earlier markers.
+	const self = this;
+	const matcher = /\/\*%(\w*)(?:\|(\w*)(?:\|[\w|]*)?)?\$\*\//g;
+	const prejs = self._script.js;
+	const lines = prejs.split("\n");
+	const verbose = self._options.debug;
+	const sourceCode = self.sourceCode();
+
+	// Offsets and columns are UTF-16 code units. The old location table
+	// also mapped the offset one past EOF to the final source position.
+	const sourceLines = sourceCode.split("\n");
+	const lineAt = new Uint32Array(sourceCode.length + 1);
+	const starts = [];
+	let start = 0;
+	for (let i = 0; i < sourceLines.length; i++) {
+		starts.push(start);
+		const end = start + sourceLines[i].length + 1;
+		lineAt.fill(i,start,end);
+		start = end;
+	}
+
 	self._locs = [];
 	self._maps = [];
 	self._names = [];
-	
-	var pairs = [];
-	var groups = {};
-	var uniqueGroups = {};
-	var match;
-	// split the code in lines. go through each line
-	// go through the code looking for LOC markers
-	// remove markers along the way and keep track of
-	// console.log source:js
-	
-	var jsloc = 0;
-	
-	for (let i = 0, items = iter$(lines), len = items.length, line; i < len; i++) {
-		// console.log 'parse line',line
-		// could split on these?
-		line = items[i];
-		var col = 0;
-		var caret = -1;
-		
-		self._maps[i] = [];
-		while (line.match(matcher)){
-			line = line.replace(replacer,function(m,pre,meta) {
-				var grp;
-				if (meta == '') { return pre };
-				let pars = meta.split('|');
-				let loc = parseInt(pars[0]);
-				let gid = pars[1] && parseInt(pars[1]);
-				
-				var lc = locmap[loc];
-				
-				if (!lc) {
-					return pre;
-				};
-				
-				let srcline = lc[0] + 1;
-				let srccol = lc[1] + 1;
-				
-				if (caret != pre.length) {
-					caret = pre.length;
-					var mapping = [[srcline,srccol],[i + 1,caret + 1]]; // source and output
-					self._maps[i].push(mapping);
-				};
-				
-				let locpair = [jsloc + caret,loc];
-				
-				self._locs.push(locpair);
-				
-				if (gid) {
-					if (grp = groups[gid]) {
-						// groups[gid].push(locpair[0],locpair[1])
-						grp[1] = locpair[0];
-						grp[3] = locpair[1];
-						// grp.START = locpair
-						let gstr = grp.join('|');
-						if (uniqueGroups[gstr]) {
-							groups[gid] = [];
-						} else {
-							uniqueGroups[gstr] = true;
-							let name = sourceCode.slice(grp[2],grp[3]);
-							if (grp.START) {
-								grp.START[2] = name;
-								if (self._names.indexOf(name) < 0) {
-									self._names.push(name);
-								};
-							};
-						};
-						// grp[4] = locpair[1]
-					} else {
-						groups[gid] = [locpair[0],null,locpair[1],null];
-					};
-					// pairs.push([jsloc + caret,parseInt(pars[2]),loc,parseInt(pars[1]) - loc ])
-				};
-				return pre;
-			});
-		};
-		
-		jsloc += line.length + 1;
-		lines[i] = line;
-	};
-	
-	self._script.js = lines.join('\n');
-	self._script.locs = {
-		// map: locmap
-		// generated: @locs
-		spans: Object.values(groups)
-	};
-	
+	const groups = {};
+	const uniqueGroups = new Set();
+	let jsloc = 0;
+
+	for (let i = 0; i < lines.length; i++) {
+		let line = lines[i];
+		const maps = self._maps[i] = [];
+		let cursor = 0;
+		let clean = "";
+		let caret = -1;
+		let match;
+		while ((match = matcher.exec(line))) {
+			const part = line.slice(cursor,match.index);
+			clean += part;
+			const column = clean.length;
+			cursor = matcher.lastIndex;
+
+			// Removing a marker inside a string can expose an outer marker.
+			// Only such partial prefixes need a rescan of the shortened line.
+			if (part.includes("/") && /\/(?:\*(?:%[\w|]*(?:\$\*?)?)?)?$/.test(part)) {
+				line = clean + line.slice(cursor);
+				cursor = matcher.lastIndex = 0;
+				clean = "";
+			}
+
+			const loc = parseInt(match[1]);
+			if (!(loc >= 0 && loc <= sourceCode.length + 1)) continue;
+
+			if (caret !== column) {
+				caret = column;
+				const pos = Math.min(loc,sourceCode.length);
+				const row = lineAt[pos];
+				maps.push([[row + 1,pos - starts[row] + 1],[i + 1,caret + 1]]);
+			}
+			const offset = jsloc + caret;
+			self._locs.push([offset,loc]);
+			const gid = match[2] && parseInt(match[2]);
+			if (!gid) continue;
+
+			const group = groups[gid];
+			if (group) {
+				group[1] = offset;
+				group[3] = loc;
+				const key = group.join("|");
+				if (uniqueGroups.has(key)) {
+					groups[gid] = [];
+				} else {
+					uniqueGroups.add(key);
+				}
+			} else {
+				groups[gid] = [offset,null,loc,null];
+			}
+		}
+		lines[i] = cursor ? clean + line.slice(cursor) : line;
+		jsloc += lines[i].length + 1;
+	}
+
+	self._script.js = lines.join("\n");
+	self._script.locs = {spans: Object.values(groups)};
+
 	if (verbose) {
 		for (let i = 0, items = iter$(self._script.locs.spans), len = items.length, pair; i < len; i++) {
 			pair = items[i];

@@ -272,6 +272,37 @@ var IMPLICIT_BRACE_DO_COMMA_PREV = {
 	STRING_END: 1
 };
 
+// Most tokens cannot affect the delimiter stacks. Classify the types
+// once so the main scans can skip those tokens with one lookup.
+const OPENS_PAIR = 1;
+const CLOSES_PAIR = 2;
+const OPENS_EXPRESSION = 4;
+const CLOSES_EXPRESSION = 8;
+const BRACE_CONTEXT = 16;
+const BRACE_TOKEN = 32;
+const NO_CALL = 64;
+const CALLABLE = 128;
+const ARGUMENT = 256;
+const UNSPACED_ARGUMENT = 512;
+const SINGLE_LINE = 1024;
+const NEEDS_INDENT_CHECK = 2048;
+const BRACE_CHECK = OPENS_PAIR | CLOSES_PAIR | OPENS_EXPRESSION | CLOSES_EXPRESSION | BRACE_CONTEXT | BRACE_TOKEN;
+const flags = Object.create(null);
+for (const [left,right] of BALANCED_PAIRS) {
+	flags[left] = OPENS_PAIR;
+	flags[right] = CLOSES_PAIR;
+}
+for (const type in EXPRESSION_START) flags[type] |= OPENS_EXPRESSION;
+for (const type in EXPRESSION_END) flags[type] |= CLOSES_EXPRESSION;
+for (const type in IMPLICIT_BRACE_NO_CONTEXT) flags[type] |= BRACE_CONTEXT;
+for (const type of ['CSS_SEL',',',':','DO','TERMINATOR','DEF_BODY']) flags[type] |= BRACE_TOKEN;
+for (const type in NO_CALL_TAG_MAP) flags[type] |= NO_CALL;
+for (const type in IMPLICIT_FUNC_MAP) flags[type] |= CALLABLE;
+for (const type in IMPLICIT_CALL_MAP) flags[type] |= ARGUMENT;
+for (const type in IMPLICIT_UNSPACED_CALL_MAP) flags[type] |= UNSPACED_ARGUMENT;
+for (const type in SINGLE_LINERS) flags[type] |= SINGLE_LINE;
+for (const type of [TERMINATOR,CATCH,'CATCH_VAR']) flags[type] |= NEEDS_INDENT_CHECK;
+
 var CALLCOUNT = 0;
 // Based on the original rewriter.coffee from CoffeeScript
 function Rewriter(){
@@ -385,9 +416,10 @@ Rewriter.prototype.detectEnd = function (i,condition,action,state){
 		
 		t = token._type;
 		
-		if (EXPRESSION_START[t]) {
+		const kind = flags[t];
+		if (kind & OPENS_EXPRESSION) {
 			levels += 1;
-		} else if (EXPRESSION_END[t]) {
+		} else if (kind & CLOSES_EXPRESSION) {
 			levels -= 1;
 		};
 		i += 1;
@@ -453,15 +485,16 @@ Rewriter.prototype.removeLeadingNewlines = function (){
 // Some blocks occur in the middle of expressions -- when we're expecting
 // this, remove their trailing newlines.
 Rewriter.prototype.removeMidExpressionNewlines = function (){
-	
-	return this.scanTokens(function(token,i,tokens) { // do |token,i,tokens|
-		var next = (tokens.length > (i + 1)) ? tokens[i + 1] : null;
-		if (!(token._type === TERMINATOR && next && EXPRESSION_CLOSE_HASH[next._type])) { return 1 }; // .indexOf(next) >= 0
-		if (next && next._type == OUTDENT) { return 1 };
-		// return 1
-		tokens.splice(i,1);
-		return 0;
-	});
+	const tokens = this._tokens;
+	for (let i = 0; i + 1 < tokens.length; i++) {
+		if (tokens[i]._type !== TERMINATOR) continue;
+		const next = tokens[i + 1]._type;
+		if (next !== OUTDENT && EXPRESSION_CLOSE_HASH[next]) {
+			tokens.splice(i,1);
+			i--;
+		}
+	}
+	return true;
 };
 
 Rewriter.prototype.tagDefArguments = function (){
@@ -475,10 +508,11 @@ Rewriter.prototype.closeOpenTags = function (){
 	var condition = function(token,i) { return token._type == '>' || token._type == 'TAG_END'; };
 	var action = function(token,i) { return token._type = 'TAG_END'; };
 	
-	return self.scanTokens(function(token,i,tokens) {
-		if (token._type === 'TAG_START') { self.detectEnd(i + 1,condition,action) };
-		return 1;
-	});
+	const tokens = this._tokens;
+	for (let i = 0; i < tokens.length; i++) {
+		if (tokens[i]._type === 'TAG_START') self.detectEnd(i + 1,condition,action);
+	}
+	return true;
 };
 
 Rewriter.prototype.addImplicitBlockCalls = function (){
@@ -549,8 +583,19 @@ Rewriter.prototype.addImplicitBraces = function (){
 	var balancedStack = [];
 	var currPair = null;
 	
-	// method is called so many times
-	return self.scanTokens(function(token,i,tokens) {
+	const tokens = self._tokens;
+	for (let i = 0; i < tokens.length;) {
+		const token = tokens[i];
+		const kind = flags[token._type];
+		if ((kind & BRACE_CHECK) || token._value == '?') {
+			i += scan(token,i,kind);
+		} else {
+			i++;
+		}
+	}
+	return true;
+
+	function scan(token,i,kind) {
 		var type = token._type;
 		var v = token._value;
 		
@@ -565,11 +610,11 @@ Rewriter.prototype.addImplicitBraces = function (){
 			if (idx >= 0) { return idx - i };
 		};
 		
-		if (BALANCED_PAIRS[type]) {
+		if (kind & OPENS_PAIR) {
 			balancedStack.push(currPair = type);
-		} else if (INVERSES[type] && INVERSES[type] == currPair) {
+		} else if ((kind & CLOSES_PAIR) && INVERSES[type] == currPair) {
 			balancedStack.pop();
-			currPair = balancedStack[balancedStack.length - 1];
+			currPair = balancedStack.length ? balancedStack[balancedStack.length - 1] : null;
 		};
 		
 		if (currPair === NO_IMPLICIT_REWRITE) {
@@ -585,7 +630,7 @@ Rewriter.prototype.addImplicitBraces = function (){
 			indents.shift();
 		};
 		
-		if (noBraceContext[type] && type != defType) {
+		if ((kind & BRACE_CONTEXT) && type != defType) {
 			stack.push(stackToken(type,i));
 			return 1;
 		};
@@ -601,7 +646,7 @@ Rewriter.prototype.addImplicitBraces = function (){
 		// 	stack.push(stackToken('DEF',i))
 		
 		// no need to test for this here as well as in
-		if (EXPRESSION_START[type]) {
+		if (kind & OPENS_EXPRESSION) {
 			if (type === INDENT && noBraceContext[ctx[0]]) {
 				stack.pop();
 			};
@@ -616,7 +661,7 @@ Rewriter.prototype.addImplicitBraces = function (){
 			return 1;
 		};
 		
-		if (EXPRESSION_END[type]) {
+		if (kind & CLOSES_EXPRESSION) {
 			if (ctx[0] == 'TERNARY') {
 				stack.pop();
 			};
@@ -764,7 +809,7 @@ Rewriter.prototype.addImplicitBraces = function (){
 		};
 		
 		return 1;
-	});
+	}
 };
 
 // Methods may be optionally called without parentheses, for simple cases.
@@ -783,8 +828,6 @@ Rewriter.prototype.addImplicitParentheses = function (){
 	var seenSingle = false;
 	var seenControl = false;
 	
-	var callObject = false;
-	var callIndent = false;
 	
 	var i = 0;
 	let stack = [];
@@ -870,9 +913,13 @@ Rewriter.prototype.addImplicitParentheses = function (){
 		return false;
 	};
 	
+	// A jump or splice must leave kind describing the token just before i.
+	let kind = 0;
 	while (tokens.length > (i + 1)){
 		var token = tokens[i];
 		var type = token._type;
+		const prevKind = kind;
+		kind = flags[type];
 		// ternary
 		if (type == '?') {
 			stack.push(type);
@@ -882,15 +929,16 @@ Rewriter.prototype.addImplicitParentheses = function (){
 			let idx = closerIndex(tokens,token);
 			if (idx >= 0) {
 				i = idx + 1;
+				kind = flags[tokens[idx]._type];
 				continue;
 			};
 		};
 		
-		if (BALANCED_PAIRS[type]) {
+		if (kind & OPENS_PAIR) {
 			stack.push(currPair = type);
-		} else if (INVERSES[type] && INVERSES[type] == currPair) {
+		} else if ((kind & CLOSES_PAIR) && INVERSES[type] == currPair) {
 			stack.pop();
-			currPair = stack[stack.length - 1];
+			currPair = stack.length ? stack[stack.length - 1] : null;
 		};
 		
 		if (currPair === NO_IMPLICIT_REWRITE) {
@@ -920,9 +968,7 @@ Rewriter.prototype.addImplicitParentheses = function (){
 			seenTagClose = prev;
 		};
 		
-		if (NO_CALL_TAG_MAP[pt]) { // .indexOf(pt) >= 0
-			// CALLCOUNT++
-			// console.log("seen nocall tag {pt} ({pt} {type} {nt})")
+		if (prevKind & NO_CALL) {
 			endCallAtTerminator = true;
 			noCall = true;
 			if (pt == 'FOR') {
@@ -930,21 +976,9 @@ Rewriter.prototype.addImplicitParentheses = function (){
 			};
 		};
 		
-		callObject = false;
-		callIndent = false;
-		
-		if (!noCall && type == INDENT && next) {
-			var prevImpFunc = pt && IMPLICIT_FUNC_MAP[pt];
-			var nextImpCall = nt && IMPLICIT_CALL_MAP[nt];
-			
-			callObject = ((next.generated && nt == '{') || nextImpCall) && prevImpFunc;
-			callIndent = nextImpCall && prevImpFunc;
-			
-			if (nt == 'TAG_START' && pt != 'TAG_END' && nextImpCall) {
-				callIndent = false;
-			};
-		};
-		
+		const indentedCall = !noCall && type === INDENT && (prevKind & CALLABLE) &&
+			((next.generated && nt === '{') || (flags[nt] & ARGUMENT));
+
 		seenSingle = false;
 		seenControl = false;
 		
@@ -967,12 +1001,14 @@ Rewriter.prototype.addImplicitParentheses = function (){
 			i += 1;continue;
 		};
 		
-		// here we deal with :spaced and :newLine
-		if (!(callObject || callIndent || (prev && prev.spaced) && (prev.call || IMPLICIT_FUNC_MAP[pt]) && (IMPLICIT_CALL_MAP[type] || !(token.spaced || token.newLine) && IMPLICIT_UNSPACED_CALL_MAP[type]))) {
-			i += 1;continue;
-		};
-		
-		if (type === INDENT && nt == 'TAG_START' && IMPLICIT_FUNC_MAP[pt] && pt != 'TAG_END') {
+		const spacedCall = prev && prev.spaced && (prev.call || (prevKind & CALLABLE)) &&
+			((kind & ARGUMENT) || (!token.spaced && !token.newLine && (kind & UNSPACED_ARGUMENT)));
+		if (!indentedCall && !spacedCall) {
+			i++;
+			continue;
+		}
+
+		if (type === INDENT && nt == 'TAG_START' && (prevKind & CALLABLE) && pt != 'TAG_END') {
 			i += 1;continue;
 		};
 		
@@ -996,7 +1032,8 @@ Rewriter.prototype.addImplicitParentheses = function (){
 		};
 		
 		i += 2;
-		
+		kind = flags[tokens[i - 1]._type];
+
 		// need to reset after a match
 		endCallAtTerminator = false;
 		noCall = false;
@@ -1036,7 +1073,12 @@ Rewriter.prototype.addImplicitIndentation = function (){
 	while (i < tokens.length){
 		var token = tokens[i];
 		var type = token._type;
-		var next = this.tokenType(i + 1);
+		const kind = flags[type];
+		if (!(kind & (SINGLE_LINE | NEEDS_INDENT_CHECK))) {
+			i++;
+			continue;
+		}
+		var next = tokenTypeAt(tokens,i + 1);
 		
 		// why are we removing terminators after then? should be able to handle
 		if (type === TERMINATOR && next === THEN) {
@@ -1044,13 +1086,13 @@ Rewriter.prototype.addImplicitIndentation = function (){
 			continue;
 		};
 		
-		if ((type === CATCH || type === 'CATCH_VAR') && lookup1[this.tokenType(i + 1)]) {
+		if ((type === CATCH || type === 'CATCH_VAR') && lookup1[next]) {
 			tokens.splice(i + 1,0,T.token(INDENT,'2'),T.token(OUTDENT,'2'));
 			i += 3;
 			continue;
 		};
 		
-		if (SINGLE_LINERS[type] && (next != INDENT && next != 'BLOCK_PARAM_START') && !(type == 'ELSE' && next == 'IF') && type != 'ELIF') {
+		if ((kind & SINGLE_LINE) && (next != INDENT && next != 'BLOCK_PARAM_START') && !(type == 'ELSE' && next == 'IF') && type != 'ELIF') {
 			this._starter = starter = type;
 			var indent = T.token(INDENT,'2');
 			if (starter === THEN) { indent.fromThen = true };
@@ -1082,13 +1124,14 @@ Rewriter.prototype.tagPostfixConditionals = function (){
 		};
 	};
 	
-	return self.scanTokens(function(token,i,tokens) {
-		var typ = token._type;
-		if (!(typ == 'IF' || typ == 'FOR')) { return 1 };
-		let unfinished = tokens[i - 1] && condition(tokens[i - 1]);
-		self.detectEnd(i + 1,condition,action,{original: token,unfinished: unfinished});
-		return 1;
-	});
+	const tokens = this._tokens;
+	for (let i = 0; i < tokens.length; i++) {
+		const token = tokens[i];
+		if (token._type !== 'IF' && token._type !== 'FOR') continue;
+		const unfinished = i > 0 && condition(tokens[i - 1]);
+		self.detectEnd(i + 1,condition,action,{original: token,unfinished});
+	}
+	return true;
 };
 
 // Look up a type by token index.

@@ -175,11 +175,11 @@ generator.buildProductions = function buildProductions(bnf, productions, nonterm
     var actions = [
       '/* self == yyval */',
       this.actionInclude || '',
-      'var $0 = $$.length - 1;',
       'switch (yystate) {'
     ];
 
     var actionGroups = {};
+    var passThrough = [];
     var prods, symbol;
     var productions_ = [0];
     var symbolId = 1;
@@ -228,6 +228,7 @@ generator.buildProductions = function buildProductions(bnf, productions, nonterm
     this.terminals_ = terms_;
     this.symbols_ = symbols_;
 
+    this.passThrough = passThrough;
     this.productions_ = productions_;
     actions.push('}');
 
@@ -235,8 +236,7 @@ generator.buildProductions = function buildProductions(bnf, productions, nonterm
                 .replace(/YYABORT/g, 'return false')
                 .replace(/YYACCEPT/g, 'return true');
 
-    var yyvalParam = "this";
-    var parameters = "self, yytext, yy, yystate /* action[1] */, $$ /* vstack */";
+    var parameters = "self, yytext, yy, yystate, $$ /* vstack */, $0 = $$.length - 1";
     if (this.parseParams) parameters += ', ' + this.parseParams.join(', ');
 
     this.performAction = "function performAction(" + parameters + ") {\n" + actions + "\n}";
@@ -300,6 +300,10 @@ generator.buildProductions = function buildProductions(bnf, productions, nonterm
                         return "_$[$0" + (n - rhs.length || '') + "]";
                     });
 
+                // Unary rules of the form $$ = $1 only change the parser state.
+                if (rhs.length === 1 && rhs[0] && action === 'self.$ = $$[$0];') {
+                    passThrough.push(productions.length + 1);
+                }
                 if (action in actionGroups) actionGroups[action].push(label);
                 else actionGroups[action] = [label];
 
@@ -1018,8 +1022,12 @@ lrGeneratorMixin.generateModule_ = function generateModule_ () {
     nextVariableId = 0;
     var tableCode = this.generateTableCode(this.table);
 
-    // Generate the initialization code
-    var commonCode = tableCode.commonCode;
+    // Keep the generated action itself for comparison, even when an
+    // override is inherited. Parsers sharing a grammar can share its rows.
+    var commonCode = tableCode.commonCode
+        + "\nconst generatedAction = " + String(this.performAction) + ";"
+        + "\nconst passThrough = new Set(" + JSON.stringify(this.actionInclude ? [] : this.passThrough) + ");"
+        + "\nconst transitions = new WeakMap(), hookTransitions = new WeakMap();";
 
     // Generate the module creation code
     var moduleCode = "{";
@@ -1029,7 +1037,7 @@ lrGeneratorMixin.generateModule_ = function generateModule_ () {
         "symbols_: " + JSON.stringify(this.symbols_),
         "terminals_: " + JSON.stringify(this.terminals_).replace(/"([0-9]+)":/g,"$1:"),
         "productions_: " + JSON.stringify(this.productions_),
-        "performAction: " + String(this.performAction),
+        "performAction: generatedAction",
         "table: " + tableCode.moduleCode,
         "defaultActions: " + JSON.stringify(this.defaultActions).replace(/"([0-9]+)":/g,"$1:"),
         "parseError: " + String(this.parseError || (this.hasErrorRecovery ? traceParseError : parser.parseError)),
@@ -1231,19 +1239,14 @@ parser.parse = function parse (input, script = null) {
     // We dont really need the shared state (it seems)
 
     var self = this,
-        stack = [0],
-        tstack = [], // token stack
+        stack = [0], // state stack, indexed in parallel with vstack
+        top = 0,
         vstack = [null], // semantic value stack
         table = this.table,
         yytext = '',
-        yylineno = 0,
-        yyleng = 0,
         recovering = 0,
         TERROR = 2,
         EOF = 1;
-
-    // var args = lstack.slice.call(arguments, 1);
-    //this.reductionCount = this.shiftCount = 0;
 
     var lexer = Object.create(this.lexer);
     var yy = this.yy;
@@ -1256,12 +1259,7 @@ parser.parse = function parse (input, script = null) {
         this.parseError = Object.getPrototypeOf(this).parseError; // what?
     }
 
-    function popStack (n) {
-        stack.length = stack.length - 2 * n;
-        vstack.length = vstack.length - n;
-    }
-
-    var symbol, preErrorSymbol, state, action, a, r, yyval = {}, p, len, newState, expected;
+    var symbol, preErrorSymbol, state, yyval = {}, expected;
 
     function handleError(){
         var error_rule_depth;
@@ -1271,7 +1269,7 @@ parser.parse = function parse (input, script = null) {
         // Return FALSE when no error recovery rule was found.
         // we have no rules now
         function locateNearestErrorRecoveryRule(state) {
-            var stack_probe = stack.length - 1;
+            var stack_probe = top;
             var depth = 0;
 
             // try to recover from error
@@ -1280,10 +1278,10 @@ parser.parse = function parse (input, script = null) {
                 if ((TERROR.toString()) in table[state]) {
                     return depth;
                 }
-                if (state === 0 || stack_probe < 2) {
+                if (state === 0 || stack_probe === 0) {
                     return false; // No suitable error recovery rule available.
                 }
-                stack_probe -= 2; // popStack(1): [symbol, action]
+                stack_probe--;
                 state = stack[stack_probe];
                 ++depth;
             }
@@ -1386,78 +1384,100 @@ parser.parse = function parse (input, script = null) {
         if (error_rule_depth === false) {
             throw new Error(errStr || 'Parsing halted. No suitable error recovery rule available.');
         }
-        popStack(error_rule_depth);
+        top -= error_rule_depth;
         preErrorSymbol = (symbol == TERROR ? null : symbol); // save the lookahead token
         symbol = TERROR;         // insert generic error symbol as new lookahead
-        state = stack[stack.length-1];
-        action = table[state] && table[state][TERROR];
+        state = stack[top];
         recovering = 3; // allow 3 real symbols to be shifted before reporting a new error
     }
 
-    var __sym = this.symbols_;
-    var __prod = this.productions_;
+    const symbols = this.symbols_;
+    const productions = this.productions_;
+    const states = table.length;
+    const customAction = this.performAction !== generatedAction;
+    const tables = customAction ? hookTransitions : transitions;
+    let cache = tables.get(table);
+    if (!cache) {
+        // A goto is valid only after a reduction. Keep it separate from
+        // shifts so a nonterminal supplied as an input token still errors.
+        const width = 1 + Math.max(...Object.values(symbols));
+        const gotoBase = states + width;
+        const ArrayType = gotoBase + states <= 32768 && productions.length <= 32768
+            ? Int16Array : Int32Array;
+        cache = {width, gotoBase, data: new ArrayType(states * width)};
+        tables.set(table, cache);
+    }
+    const {width, gotoBase, data} = cache;
 
-    while (true) {
-        // retreive state number from top of stack
-        state = stack[stack.length - 1];
-
-        if (symbol === null || typeof symbol == 'undefined') {
-            symbol = __sym[lexer.lex()] || EOF;
+    // Expand only states we actually visit. A zero entry means either a
+    // cold row or a syntax error. The public table also drives error recovery.
+    // Negative codes reduce, 1..states-1 shift, states accepts, and codes
+    // between states and gotoBase forward the value of a unary rule.
+    function expand(index, symbol) {
+        const row = table[index];
+        const offset = index * width;
+        for (const col of Object.keys(row)) {
+            const entry = row[col];
+            let code;
+            if (typeof entry === 'number') code = gotoBase + entry;
+            else if (entry[0] === 1) code = entry[1]; // shift
+            else if (entry[0] === 2) {
+                const id = entry[1];
+                code = !customAction && passThrough.has(id) ? states + productions[id][0] : -id;
+            } else code = states; // accept
+            data[offset + (+col)] = code;
         }
-        action = table[state] && table[state][symbol];
-
-_handle_error:
-        if (typeof action === 'undefined' || !action.length || !action[0]) {
-            handleError();
-        }
-
-        switch (action[0]) {
-            case 1: // shift
-                stack.push(symbol);
-                stack.push(action[1]); // push state
-                vstack.push(lexer.yytext);
-
-                symbol = null;
-                if (!preErrorSymbol) { // normal execution/no error
-                    yytext = lexer.yytext;
-                    if (recovering > 0) {
-                        recovering--;
-                    }
-                } else {
-                    // error just occurred, resume old lookahead f/ before error
-                    symbol = preErrorSymbol;
-                    preErrorSymbol = null;
-                }
-                break;
-
-            case 2:
-                len = __prod[action[1]][1];
-                // perform semantic action
-                yyval.$ = vstack[vstack.length-len];
-                r = this.performAction(yyval, yytext, yy, action[1], vstack);
-                if (typeof r !== 'undefined') {
-                    return r;
-                }
-
-                while(len > 0) {
-                    stack.pop();
-                    stack.pop();
-                    vstack.pop();
-                    len--;
-                }
-
-                stack.push(__prod[action[1]][0]);
-                newState = table[stack[stack.length-2]][stack[stack.length-1]];
-                stack.push(newState);
-                vstack.push(yyval.$);
-                break;
-
-            case 3:
-                return true;
-        }
+        return data[offset + symbol];
     }
 
-    return true;
+    symbol = symbols[lexer.lex()] || EOF;
+    while (true) {
+        state = stack[top];
+        let action = data[state * width + symbol] || expand(state, symbol);
+        if (!action || action >= gotoBase) {
+            handleError();
+            action = data[state * width + symbol];
+        }
+        if (action < 0) {
+            const id = -action;
+            const production = productions[id];
+            const len = production[1];
+            // Slots above top can contain old values, even for an empty rule.
+            yyval.$ = len ? vstack[top - len + 1] : undefined;
+            let result;
+            if (customAction) {
+                // Preserve the five arguments and active stack seen by hooks.
+                vstack.length = top + 1;
+                result = this.performAction(yyval, yytext, yy, id, vstack);
+            } else {
+                result = this.performAction(yyval, yytext, yy, id, vstack, top);
+            }
+            if (result !== undefined) return result;
+
+            top -= len;
+            // States below the top already have their rows expanded.
+            const next = data[stack[top] * width + production[0]] - gotoBase;
+            stack[++top] = next;
+            vstack[top] = yyval.$;
+        } else if (action < states) {
+            stack[++top] = action;
+            vstack[top] = lexer.yytext;
+            if (!preErrorSymbol) {
+                yytext = lexer.yytext;
+                if (recovering > 0) recovering--;
+                symbol = symbols[lexer.lex()] || EOF;
+            } else {
+                symbol = preErrorSymbol;
+                preErrorSymbol = null;
+            }
+        } else if (action > states) {
+            // Unary identity reduction: replace just the top state.
+            const lhs = action - states;
+            stack[top] = data[stack[top - 1] * width + lhs] - gotoBase;
+        } else {
+            return true;
+        }
+    }
 };
 
 parser.init = function parser_init (dict) {

@@ -83,6 +83,7 @@ var toJSregex = /[-?#@]/gu;
 var toJSreplacer = function(m) { return ToJSMap[m]; };
 
 var toJSIdentifier = self.toJSIdentifier = function (raw){
+	if (typeof raw === 'string' && !/[-?#@]/.test(raw)) return raw;
 	return raw.replace(toJSregex,toJSreplacer);
 };
 

@@ -501,3 +501,35 @@ test 'raiseErrors' do
 		ok false
 	catch e
 		ok true
+
+test 'an implicit call stays inside the final property of an implicit object' do
+	let res = imbac.compile('let user = title: name, body: fmt value', sourcePath: 'implicit.imba')
+	eq res.errors.length, 0
+	ok res.js.includes('let user = {title: name,body: fmt(value)};')
+
+test 'an empty argument list after a nested call has no leftover arguments' do
+	let res = imbac.compile('let x = f(1, g(2), h())', sourcePath: 'calls.imba')
+	eq res.errors.length, 0
+	ok res.js.includes('let x = f(1,g(2),h());')
+
+test 'a syntax error after nested calls points at the unexpected token' do
+	let res = imbac.compile('let x = f(1, g(2), h())\nlet = 2', sourcePath: 'calls.imba')
+	eq res.errors.length, 1
+	let err = res.errors[0]
+	eq err.source, 'imba-parser'
+	eq err.message, "Unexpected '='"
+	eq [err.range.start.offset, err.range.end.offset], [28, 29]
+
+test 'parser hooks observe unary reductions with only the active stack' do
+	let parser = Object.create(imbac.parser)
+	let perform = parser.performAction
+	let expressions = []
+	parser.performAction = do |...args|
+		let rule = parser.productions_[args[3]]
+		if rule[0] == parser.symbols_.Expression
+			expressions.push([args.length, args[4].length])
+		return perform.apply(parser, args)
+	for instance in [parser, Object.create(parser)]
+		expressions.length = 0
+		instance.parse(imbac.tokenize('f(1, g())'))
+		eq expressions, [[5,5], [5,7], [5,2]]

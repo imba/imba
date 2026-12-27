@@ -333,7 +333,7 @@ var SETTYPE = function (node, type, ctx) {
 
 // Helpers for operators
 var OP = function (op, l, r) {
-  var o = String(op);
+  var o = identifierText(op);
 
   switch (o) {
     case ".":
@@ -507,11 +507,9 @@ var M = function (val, mark, o) {
     o || (o = { mark: false });
   }
 
+  if (!MARK_SOURCE) return C(val, o);
   if (mark && mark.startLoc) {
     val = C(val, o);
-    if (!MARK_SOURCE) {
-      return val;
-    }
 
     // what if the value itself creates a location?
     let ref = STACK.incr("sourcePair");
@@ -825,9 +823,16 @@ AST.blk = function (obj) {
   return obj instanceof Array ? Block.wrap(obj) : obj;
 };
 
+// Identifier tokens already hold their spelling. Avoid running the object
+// coercion protocol on every symbol lookup and predicate check.
+function identifierText(value) {
+  return value instanceof Token && typeof value._value === "string"
+    ? value._value
+    : String(value);
+}
+
 AST.sym = function (obj) {
-  // console.log "sym {obj}"
-  return helpers.symbolize(String(obj), STACK);
+  return helpers.symbolize(identifierText(obj), STACK);
 };
 
 AST.cary = function (ary, params) {
@@ -1088,6 +1093,7 @@ class Stack {
     this._symbols = {};
     this._fieldRegistryEntries = [];
     this._predicateReads = false;
+    this._guardMarkers = null;
     this._declarationLists = new Set();
     this._initializing = [];
     this._css = new StyleSheet();
@@ -1748,8 +1754,9 @@ class Stack {
 // Lots of globals -- really need to deal with one stack per file / context
 var STACK = new Stack();
 
-// use a bitmask for these
-
+// Declare common optional fields on their concrete node classes. Traversal
+// and code generation otherwise add them in many different orders, making
+// the same kind of node have many different object layouts.
 class Node {
   constructor() {
     if (new.target == Node) {
@@ -2299,7 +2306,7 @@ class Node {
 
 class ValueNode extends Node {
   constructor(value) {
-    super(...arguments);
+    super();
     this.setup();
     this._value = this.load(value);
   }
@@ -2525,12 +2532,6 @@ class Comment extends Meta {
 }
 
 class Terminator extends Meta {
-  constructor(v) {
-    super(...arguments);
-    this._value = v;
-    this;
-  }
-
   traverse() {
     return this;
   }
@@ -2551,6 +2552,8 @@ class Terminator extends Meta {
 
   c() {
     let val = this._value.c();
+
+    if (val === "\n" && !(this._first && STACK.tsc())) return val;
 
     if (STACK.option("comments") == false) {
       val = val.replace(/\/\/.*$/gm, "");
@@ -2613,7 +2616,7 @@ class Index extends ValueNode {
 
 class ListNode extends Node {
   constructor(list) {
-    super(...arguments);
+    super();
     this.setup();
     this._nodes = this.load(list == null ? [] : list);
     this._indentation = null;
@@ -2976,6 +2979,11 @@ class ListNode extends Node {
 // filtered list of items
 
 class ArgList extends ListNode {
+  _awaits;
+  _generated;
+  _startLoc;
+  _endLoc;
+
   startLoc() {
     var first_;
     if (typeof this._startLoc == "number") {
@@ -3025,12 +3033,15 @@ class AssignList extends ArgList {
 }
 
 class Block extends ListNode {
+  _traversing;
+  _awaits;
+  _scope;
+  _options;
+  _tag;
+
   constructor(list) {
-    super(...arguments);
-    this.setup();
-    this._nodes = list || [];
+    super(list || []);
     this._head = null;
-    this._indentation = null;
   }
 
   head(v) {
@@ -3161,8 +3172,7 @@ class Block extends ListNode {
       return str;
     }
 
-    var hasSemiColon = hasTrailingSemicolon(out);
-    if (!(hasSemiColon || node instanceof Meta)) {
+    if (!(node instanceof Meta) && !hasTrailingSemicolon(out)) {
       out += this.delimiter();
     }
     return out;
@@ -4137,11 +4147,9 @@ class VarDeclList extends Block {
 // Could inherit from valueNode
 class Parens extends ValueNode {
   constructor(value, open, close) {
-    super(...arguments);
-    this.setup();
+    super(value);
     this._open = open;
     this._close = close;
-    this._value = this.load(value);
   }
 
   unwrappedNode() {
@@ -4262,6 +4270,8 @@ class ExpressionBlock extends ListNode {
 // STATEMENTS
 
 class Return extends Statement {
+  _options;
+
   constructor(v) {
     super(...arguments);
     this._traversed = false;
@@ -4421,6 +4431,8 @@ class DebuggerStatement extends Statement {
 // PARAMS
 
 class Param extends Node {
+  _index;
+
   constructor(value, defaults, typ) {
     super(...arguments);
     // could have introduced bugs by moving back to identifier here
@@ -5773,6 +5785,7 @@ class Root extends Code {
     var out = this.scope().c();
 
     // find and replace shebangs
+    if (!out.includes("//!")) return out;
     var shebangs = [];
     out = out.replace(/^[ \t]*\/\/(\!.+)$/gm, function (m, shebang) {
       shebang = shebang.replace(/\bimba\b/g, "node");
@@ -5812,6 +5825,13 @@ class Root extends Code {
 }
 
 class ClassDeclaration extends Code {
+  _cssid;
+  _cssns;
+  _elementReferences;
+  _inits;
+  _initKey;
+  _instanceInit;
+
   constructor(name, superclass, body) {
     super(...arguments);
     // what about the namespace?
@@ -7329,6 +7349,9 @@ class Walker {
 }
 
 class Lambda extends Func {
+  _expression;
+  _context;
+
   scopetype() {
     var k = this.option("keyword");
     return k && k._value == "ƒ" ? MethodScope : LambdaScope;
@@ -7580,7 +7603,7 @@ class AmperFunc extends Lambda {
               .join(",") +
             ")",
         );
-        let ref = scop._ampermap[sym];
+        let ref = (scop._ampermap ||= {})[sym];
 
         if (!ref) {
           let name = "ƒ" + STACK.incr("ƒ"); // sym.replace('&.','ƒ')
@@ -7679,6 +7702,10 @@ class TagFragmentFunc extends Func {
 }
 
 class MethodDeclaration extends Func {
+  _namepath;
+  _context;
+  _class;
+
   variable(v) {
     return this._variable;
   }
@@ -8305,12 +8332,9 @@ class MethodDeclaration extends Func {
 
 class Literal extends ValueNode {
   constructor(v) {
-    super(...arguments);
-    this._traversed = false;
+    super(v);
     this._expression = true;
-    this._cache = null;
     this._raw = null;
-    this._value = this.load(v);
   }
 
   isConstant() {
@@ -8898,6 +8922,9 @@ class RegExpIdentifier extends Node {
 
 // Should inherit from ListNode - would simplify
 class Arr extends Literal {
+  _startLoc;
+  _endLoc;
+
   load(value) {
     return value instanceof Array ? new ArgList(value) : value;
   }
@@ -8971,6 +8998,9 @@ Arr.wrap = function (val) {
 
 // should not be cklassified as a literal?
 class Obj extends Literal {
+  _startLoc;
+  _endLoc;
+
   load(value) {
     return value instanceof Array ? new AssignList(value) : value;
   }
@@ -9105,6 +9135,8 @@ class NumberLike extends ValueNode {
 }
 
 class ObjAttr extends Node {
+  _expression;
+
   constructor(key, value, defaults) {
     super(...arguments);
     this._traversed = false;
@@ -9243,6 +9275,8 @@ class ArgsReference extends Node {
 
 // should be a separate Context or something
 class Self extends Literal {
+  _scope__;
+
   constructor(value) {
     super(...arguments);
     this._value = value;
@@ -9315,8 +9349,12 @@ class This extends Self {
 // OPERATORS
 
 class Op extends Node {
+  _awaits;
+  _startLoc;
+  _endLoc;
+
   constructor(o, l, r) {
-    super(...arguments);
+    super();
     // set expression yes, no?
     this._expression = false;
     this._traversed = false;
@@ -9906,8 +9944,8 @@ function isPlainReceiver(recv) {
 //
 //   (a == null ? undefined : predkey$(a.b,'cΦ'))
 //
-// `render` produces the node itself, once the chain is guarded.
-function guardOptionalChain(top, render) {
+// Render the node itself again once the chain is guarded.
+function guardOptionalChain(top, stack) {
   let link = cutOptionalLink(top);
   if (!link) {
     return null;
@@ -9939,7 +9977,7 @@ function guardOptionalChain(top, render) {
     link._guardedCallee = { fn: fn, self: base };
   }
 
-  let out = "(" + test + " ? undefined : " + render() + ")";
+  let out = "(" + test + " ? undefined : " + top.js(stack) + ")";
 
   access._op = op;
   if (fn) {
@@ -10042,20 +10080,70 @@ function recordPredicateUse(stackNode, name, warnNode) {
   }
 }
 
+// Re-emitting these expressions only advances the source marker counter.
+// Other receivers can allocate variables, change arguments or use caches.
+function isPlainChain(node) {
+  if (!node || node._cache || node._options || node._indentation) return false;
+  if (
+    node.constructor === Str || node.constructor === Num || node.constructor === This
+  ) {
+    return node._value instanceof Token;
+  }
+  if (node.constructor === VarOrAccess) {
+    if (node._tagref || node.datatype()) return false;
+    if (node._variable) {
+      return node._variable.constructor === Variable && !!node._variable._c;
+    }
+    return node._value?.constructor === Identifier && !node._value._variable;
+  }
+  if (node.constructor === Access) {
+    return (
+      node._op === "." &&
+      node._right?.constructor === Identifier &&
+      !node._right._variable &&
+      !node._right.isPredicate() &&
+      isPlainChain(node._left)
+    );
+  }
+  if (node.constructor === Call) {
+    return (
+      !node._receiver && !node._asset && !node._newPrefix &&
+      node._callee?.constructor === Access &&
+      isPlainChain(node._callee) &&
+      node._args.constructor === ArgList &&
+      node._args._nodes.every(isPlainChain)
+    );
+  }
+  return false;
+}
+
+// Even when no guard is needed, its discarded rendering affects marker
+// numbering in raw output. Rendering the receiver twice at every link is
+// exponential. Count the discarded markers of each plain chain once and
+// replay just that count. The next dot marker always replaces MPREV.
+function countDiscardedReceiver(ctx) {
+  const markers = (STACK._guardMarkers ||= new WeakMap());
+  const count = markers.get(ctx);
+  if (count !== undefined) {
+    // Leave room for real markers on chains too long to render exhaustively.
+    const next = STACK._counters.sourcePair + count;
+    if (next < Number.MAX_SAFE_INTEGER / 2) STACK._counters.sourcePair = next;
+  } else {
+    const start = STACK._counters.sourcePair || 0;
+    const plain = isPlainChain(ctx);
+    ctx.c();
+    if (plain) markers.set(ctx, STACK._counters.sourcePair - start);
+  }
+}
+
 class Access extends Op {
+  _call;
+  _assigns;
+
   constructor(o, l, r) {
-    super(...arguments);
-    // set expression yes, no?
-    this._expression = false;
-    this._traversed = false;
-    this._parens = false;
-    this._cache = null;
-    this._invert = false;
+    super(o, l, r);
     this._op = (o && o._value) || o;
     this._optok = o;
-    this._left = l;
-    this._right = r;
-    return this;
   }
 
   get is_namespace() {
@@ -10124,10 +10212,7 @@ class Access extends Op {
 
     // a predicate read must not end a `?.` chain - see guardOptionalChain
     if (!tsc) {
-      let self = this;
-      let guarded = guardOptionalChain(this, function () {
-        return self.js(stack);
-      });
+      let guarded = guardOptionalChain(this, stack);
       if (guarded) {
         return guarded;
       }
@@ -10153,24 +10238,10 @@ class Access extends Op {
     }
 
     var ctx = lft || this.scope__().context();
-    var pre = "";
-    var mark = "";
-
     let safeop = this.safechain() ? "?" : "";
 
     if (!this._startLoc) {
       this._startLoc = (lft || rgt).startLoc();
-    }
-
-    if (
-      lft instanceof Super &&
-      stack.method() &&
-      stack.method().option("inExtension") &&
-      false
-    ) {
-      return CALL(OP(".", this.scope__().context(), "super$"), [
-        rgt instanceof Identifier ? rgt.toStr() : rgt,
-      ]).c();
     }
 
     if (rgt instanceof Index && rgt.value() instanceof Num) {
@@ -10212,15 +10283,21 @@ class Access extends Op {
     }
 
     if (tsc) {
-      let check = "'" + rgt.c({ mark: false }) + "' in " + ctx.c();
+      const key = rgt.c({ mark: false });
+      const predicate = rgt instanceof Identifier && rgt.isPredicate();
       // `'foo' in super` is not valid TypeScript
-      let isSuper = lft instanceof RawScript && String(lft._value) == "super";
+      const isSuper = lft instanceof RawScript && String(lft._value) == "super";
+      let check;
       if (
-        rgt instanceof Identifier &&
-        rgt.isPredicate() &&
-        !(lft instanceof Self) &&
-        !isSuper
+        raw && !safeop && !predicate &&
+        this._optok instanceof Token &&
+        (ctx.constructor === Access || ctx.constructor === Call)
       ) {
+        countDiscardedReceiver(ctx);
+      } else {
+        check = "'" + key + "' in " + ctx.c();
+      }
+      if (predicate && !(lft instanceof Self) && !isSuper) {
         let val = "" + ctx.c() + "." + rgt.c();
 
         if (this._call) {
@@ -10269,8 +10346,8 @@ class Access extends Op {
     // console.log "access up {stack.up}"
 
     // let typ = datatype
-    let up = stack.up();
     let typ = tsc && this.option("datatype");
+    let up = typ && stack.up();
 
     if (ctx) {
       out = ctx.c() + out;
@@ -10287,21 +10364,9 @@ class Access extends Op {
 
     // tricky?
     if (typ && (!(up instanceof Assign) || up._right.node() == this)) {
-      if (
-        up instanceof Block &&
-        (this instanceof ImplicitAccess || lft instanceof Self)
-      ) {
-        out = out + " as " + typ.c();
-      } else {
-        out = out + " as " + typ.c();
-      }
+      out = out + " as " + typ.c();
     }
 
-    out = pre + out;
-
-    if (pre) {
-      out = "(" + out + ")";
-    }
     return out;
   }
 
@@ -10480,12 +10545,14 @@ class IndexAccess extends Access {
 class VarAccess extends ValueNode {}
 
 class VarOrAccess extends ValueNode {
+  _isSelf;
+  _lookupScope;
+  _includeType;
+  _assigns;
+  _isGlobal;
+
   constructor(value) {
-    super(...arguments);
-    // should rather call up to valuenode?
-    this._traversed = false;
-    this._parens = false;
-    this._value = value;
+    super(value);
     this._identifier = value;
     this._token = value._value;
     this._variable = null;
@@ -10552,7 +10619,7 @@ class VarOrAccess extends ValueNode {
     //	if @tagref = stack.up(Tag)
     //		return self
 
-    variable || (variable = scope.lookup(this.value().symbol()));
+    variable || (variable = scope.lookupSymbol(name));
 
     if (variable && variable instanceof GlobalReference) {
       let name = variable.name();
@@ -10610,7 +10677,7 @@ class VarOrAccess extends ValueNode {
       ).push(this);
       // FIX
       // @value.safechain = safechain
-    } else if (this.value().symbol() == "self") {
+    } else if (name == "self") {
       this._value = scope.context();
       this._isSelf = true;
       (STACK.ROOT._amperSelfRefs || (STACK.ROOT._amperSelfRefs = [])).push(
@@ -10629,7 +10696,7 @@ class VarOrAccess extends ValueNode {
           this,
         );
 
-        if (this.value().symbol() == "constructor" && true) {
+        if (name == "constructor") {
           let cls = STACK.up(ClassDeclaration);
           // console.log "Constructor reference!!",!!cls
           (datatype_ = this.datatype()) ||
@@ -10792,6 +10859,10 @@ class VarOrAccess extends ValueNode {
 // Shortcircuit traverse so that it is not added to the stack?!
 
 class VarReference extends ValueNode {
+  _variables;
+  _assigns;
+  _right;
+
   constructor(value, type) {
     super(value);
     if (value instanceof VarOrAccess) {
@@ -10981,18 +11052,8 @@ class VarReference extends ValueNode {
 
 class Assign extends Op {
   constructor(o, l, r) {
-    super(...arguments);
-    // set expression yes, no?
-    this._expression = false;
-    this._traversed = false;
-    this._parens = false;
-    this._cache = null;
-    this._invert = false;
-    this._opToken = o;
+    super(o, l, r);
     this._op = (o && o._value) || o;
-    this._left = l;
-    this._right = r;
-    return this;
   }
 
   isExpressable() {
@@ -11608,19 +11669,22 @@ class Generics extends TypeAnnotation {}
 // really need to clean this up
 // Drop the token?
 class Identifier extends Node {
+  _startLoc;
+  _variable;
+  _options;
+  _safechain;
+
   constructor(value) {
-    super(...arguments);
+    super();
     if (value instanceof Token) {
       this._startLoc = value.startLoc();
     }
     this._value = this.load(value);
     this._symbol = null;
 
-    if (("" + value).indexOf("?") >= 0) {
+    if (identifierText(value).includes("?")) {
       this._safechain = true;
     }
-    // @safechain = ("" + value).indexOf("?") >= 0
-    this;
   }
 
   safechain(v) {
@@ -11701,19 +11765,19 @@ class Identifier extends Node {
   }
 
   isReserved() {
-    return this._value.reserved || RESERVED_TEST.test(String(this._value));
+    return this._value.reserved || RESERVED_TEST.test(identifierText(this._value));
   }
 
   isPredicate() {
-    return /\?$/.test(String(this._value));
+    return identifierText(this._value).endsWith("?");
   }
 
   isCapitalized() {
-    return /^[A-Z]/.test(String(this._value));
+    return /^[A-Z]/.test(identifierText(this._value));
   }
 
   isInternal() {
-    return /^\$/.test(String(this._value));
+    return /^\$/.test(identifierText(this._value));
   }
 
   symbol() {
@@ -11721,7 +11785,7 @@ class Identifier extends Node {
   }
 
   toString() {
-    return String(this._value);
+    return identifierText(this._value);
   }
 
   toStr() {
@@ -11729,7 +11793,7 @@ class Identifier extends Node {
   }
 
   toAttrString() {
-    return new Str("'" + String(this._value) + "'");
+    return new Str("'" + identifierText(this._value) + "'");
   }
 
   toJSON() {
@@ -12989,8 +13053,10 @@ class TaggedTemplate extends Node {
 // def c
 //	"HELLO"
 class Call extends Node {
+  _awaits;
+
   constructor(callee, args, opexists) {
-    super(...arguments);
+    super();
     this._traversed = false;
     this._expression = false;
     this._parens = false;
@@ -13183,25 +13249,13 @@ class Call extends Node {
 
     // a predicate read must not end a `?.` chain - see guardOptionalChain
     if (!STACK.tsc()) {
-      let self = this;
-      let guarded = guardOptionalChain(this, function () {
-        return self.js(o);
-      });
+      let guarded = guardOptionalChain(this, o);
       if (guarded) {
         return guarded;
       }
     }
 
-    var opt = { expression: true };
-    var rec = null;
-    // var args = AST.compact(args) # really?
     var args = this._args;
-
-    // drop this?
-
-    var splat = args.some(function (v) {
-      return v instanceof Splat;
-    });
 
     var out = null;
     var lft = null;
@@ -13243,6 +13297,9 @@ class Call extends Node {
         callee._right,
       );
     }
+
+    const splat = (variable === ROOT.ASSERT || variable === ROOT.EQ) &&
+      args.some((v) => v instanceof Splat);
 
     if (variable === ROOT.ASSERT && !splat && args.first()) {
       args._nodes[0] = new AssertionNode(args.first());
@@ -13630,6 +13687,13 @@ class ControlFlowStatement extends ControlFlow {
 }
 
 class If extends ControlFlow {
+  _tag;
+  _pretest;
+  _startLoc;
+  _endLoc;
+  _prevIf;
+  _awaits;
+
   constructor(cond, body, o) {
     super(...arguments);
     if (o === undefined) o = {};
@@ -16146,7 +16210,7 @@ class TagLike extends Node {
     if (o === undefined) o = {};
     this._options = o;
     this._flags = 0;
-    this._tagvars = {};
+    this._tagvars = Object.create(null);
     this.setup(o);
     this;
   }
@@ -17117,6 +17181,22 @@ class TagSlotProxy extends TagLike {
 class TagNodeClass {}
 
 class Tag extends TagLike {
+  _startLoc;
+  _endLoc;
+  _consumedBy;
+  _parentCache;
+  _parentRef;
+  _bvar;
+  _tvar;
+  _cvar;
+  _cref;
+  _cssid;
+  _ref;
+  _sourceId;
+  _expression;
+  _fragment;
+  _slots;
+
   setup() {
     super.setup(...arguments);
     this._attributes = this._options.attributes || [];
@@ -19714,6 +19794,8 @@ class SelectorPart extends ValueNode {}
 // DEFER
 
 class Await extends ValueNode {
+  _awaits;
+
   js(o) {
     return "await " + this.value().c(); // if option(:native)
     // introduce a util here, no?
@@ -20797,6 +20879,10 @@ class RootEntities {
 
 // should move the whole context-thingie right into scope
 class Scope {
+  _context;
+  _params;
+  _nonlocals;
+
   constructor(node, parent) {
     this._nr = STACK.incr("scopes");
     this._node = node;
@@ -20804,20 +20890,22 @@ class Scope {
     this._vars = new ScopeVariables([]);
     this._entities = new Entities(this);
     this._head = [this._vars];
-    this._meta = {};
-    this._annotations = [];
+    // Most scopes never use these collections. Keep the fields in a
+    // consistent order but allocate each collection on its first use.
+    this._meta = null;
+    this._annotations = null;
     this._closure = this;
     this._virtual = false;
     this._counter = 0;
     // The keys are variable names, so the map has no prototype: a name such
     // as `hasOwnProperty` or `__proto__` is a key as other names are.
     this._varmap = Object.create(null);
-    this._ampermap = {};
+    this._ampermap = null;
     this._counters = {};
-    this._varpool = [];
-    this._mixins = {};
+    this._varpool = null;
+    this._mixins = null;
     this._refcounter = 0;
-    this._declListeners = [];
+    this._declListeners = null;
     this._level = (parent ? parent._level : -1) + 1;
     this.setup();
   }
@@ -20914,6 +21002,7 @@ class Scope {
   }
 
   mixin(name) {
+    this._mixins ||= {};
     return (
       this._mixins[name] ||
       (this._mixins[name] = new MixinReference(name, this))
@@ -20922,13 +21011,14 @@ class Scope {
 
   captureVariableDeclarations(blk) {
     let items = [];
-    this._declListeners.push(items);
+    (this._declListeners ||= []).push(items);
     blk();
     this._declListeners.pop();
     return items;
   }
 
   meta(key, value) {
+    this._meta ||= {};
     if (value != undefined) {
       this._meta[key] = value;
       return this;
@@ -21086,7 +21176,7 @@ class Scope {
       STACK._state.variables.push(item);
     }
 
-    if (this._declListeners.length) {
+    if (this._declListeners?.length) {
       for (
         let i = 0, items = iter$(this._declListeners), len = items.length;
         i < len;
@@ -21099,7 +21189,7 @@ class Scope {
   }
 
   annotate(obj) {
-    this._annotations.push(obj);
+    (this._annotations ||= []).push(obj);
     return this;
   }
 
@@ -21148,7 +21238,7 @@ class Scope {
     }
 
     var item = new SystemVariable(this, name, decl, o);
-    this._varpool.push(item); // It should not be in the pool unless explicitly put there?
+    (this._varpool ||= []).push(item);
     if (!o.nodecl) {
       this._vars.push(item);
     } // WARN variables should not go directly into a declaration-list
@@ -21159,16 +21249,19 @@ class Scope {
   }
 
   lookup(name) {
-    this._lookups || (this._lookups = {});
+    return this.lookupSymbol(AST.sym(name));
+  }
+
+  // The name is already normalized as we walk out through enclosing scopes.
+  lookupSymbol(name) {
     var ret = null;
-    name = AST.sym(name);
     if (name in this._varmap) {
       ret = this._varmap[name];
     } else {
-      ret = this._parent && this._parent.lookup(name);
+      ret = this._parent && this._parent.lookupSymbol(name);
 
       if (ret) {
-        this._nonlocals || (this._nonlocals = {});
+        this._nonlocals || (this._nonlocals = Object.create(null));
         this._nonlocals[name] = ret;
       }
     }
@@ -21444,11 +21537,8 @@ class RootScope extends Scope {
     return asset;
   }
 
-  lookup(name) {
-    name = AST.sym(name);
-    if (name in this._varmap) {
-      return this._varmap[name];
-    }
+  lookupSymbol(name) {
+    return this._varmap[name];
   }
 
   visit() {
@@ -21629,19 +21719,17 @@ class ClosureScope extends Scope {}
 class FunctionScope extends Scope {}
 
 class IsolatedFunctionScope extends FunctionScope {
-  lookup(name) {
-    this._lookups || (this._lookups = {});
+  lookupSymbol(name) {
     var ret = null;
-    name = AST.sym(name);
     if (name in this._varmap) {
       ret = this._varmap[name];
     } else {
-      ret = this.parent() && this.parent().lookup(name);
+      ret = this.parent() && this.parent().lookupSymbol(name);
 
       // only shadow variables inside the same closure?
       if (ret && ret.closure() == this.parent().closure()) {
         this._leaks || (this._leaks = new Map());
-        this._nonlocals || (this._nonlocals = {});
+        this._nonlocals || (this._nonlocals = Object.create(null));
         this._nonlocals[name] = ret;
 
         // FIXME in the context of functional components,
@@ -21863,6 +21951,9 @@ class TagBodyScope extends FlowScope {}
 
 // lives in scope -- really a node???
 class Variable extends Node {
+  _noproxy;
+  _emitted;
+
   constructor(scope, name, decl, o) {
     super(...arguments);
     this._ref = STACK._counter++;
@@ -21880,7 +21971,7 @@ class Variable extends Node {
     this._type = (o && o.type) || "var"; // what about let here=
     this._export = false;
     this._references = []; // only needed when profiling
-    this._assignments = [];
+    this._assignments = null;
     this;
   }
 
@@ -21978,7 +22069,7 @@ class Variable extends Node {
   }
 
   assigned(val, source) {
-    this._assignments.push(val);
+    (this._assignments ||= []).push(val);
     if (val instanceof Arr) {
       // just for testing really
       this._isArray = true;
