@@ -75,7 +75,12 @@ class DevTools
 		socket.addEventListener("errors") do(e)
 			let json = JSON.parse(e.data)
 			for item in json
-				console.error("error in {item.location.file}: {item.location.lineText} ({item.text})")
+				# An error of the whole build, for example two bundles that write
+				# one file, has no location
+				if let loc = item.location
+					console.error("error in {loc.file}: {loc.lineText} ({item.text})")
+				else
+					console.error("error: {item.text}")
 			return
 
 		socket.addEventListener("reload") do(e)

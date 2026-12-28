@@ -1,0 +1,1 @@
+`adopt` now ends the claim of an element that a dynamic tag name makes with a plain tag name (`<{link ? 'a' : 'div'}>`). Before, the claim took the server element but did not sweep it: server nodes in it that no creation call took stayed in the page, and the element kept its claim cursor after the adoption.

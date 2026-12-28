@@ -1,4 +1,15 @@
 # imba$stdlib=1
+
+# The class names in the class text `text`, each one time, in their order.
+export def classNames text
+	let names = []
+	for name in String(text or '').split(/\s+/)
+		names.push(name) if name and names.indexOf(name) == -1
+	return names
+
+# The classes of an element. While an adoption holds the class of the element
+# (`##claimClass`, see `#class` in `core.web.imba`), the methods read and
+# change that class, as `classList` does with the class of the element.
 export class Flags
 
 	def constructor dom
@@ -6,15 +17,21 @@ export class Flags
 		string = ""
 
 	def contains ref
-		return dom.classList.contains(ref)
+		let held = dom.##claimClass
+		return dom.classList.contains(ref) if held === undefined
+		return classNames(held).indexOf(ref) != -1
 
 	def has ref
-		return dom.classList.contains(ref)
+		return contains(ref)
 
 	def add ref
 		return self if contains(ref)
 		string += (string ? ' ' : '') + ref
-		dom.classList.add(ref)
+		let held = dom.##claimClass
+		if held === undefined
+			dom.classList.add(ref)
+		else
+			dom.##claimClass = classNames(held).concat(ref).join(' ')
 		# now this should be said to be synced?
 		return self
 	
@@ -34,7 +51,11 @@ export class Flags
 
 		let regex = new RegExp('(^|\\s)' + ref + '(?=\\s|$)', 'g')
 		string = string.replace(regex, '')
-		dom.classList.remove(ref)
+		let held = dom.##claimClass
+		if held === undefined
+			dom.classList.remove(ref)
+		else
+			dom.##claimClass = classNames(held).filter(do $1 != ref).join(' ')
 		return self
 
 	def toggle ref, bool
@@ -66,7 +87,7 @@ export class Flags
 			syms = #symbols = [sym]
 			vals = #batches = [str or '']
 
-			if statics and (dom.className or '').indexOf(statics) == -1
+			if statics and (dom.#class or '').indexOf(statics) == -1
 				syms.push(sym)
 				vals.push(statics)
 
@@ -78,7 +99,7 @@ export class Flags
 				syms.push(sym)
 				vals.push(val)
 
-				if statics and (dom.className or '').indexOf(statics) == -1
+				if statics and (dom.#class or '').indexOf(statics) == -1
 					syms.push(sym)
 					vals.push(statics)
 

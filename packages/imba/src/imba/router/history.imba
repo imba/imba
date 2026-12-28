@@ -1,5 +1,5 @@
 # imba$stdlib=1
-import {session} from '../storage'
+$web$ import {session} from '../storage'
 
 const map = new WeakMap
 
@@ -35,24 +35,27 @@ export class State
 	def toString
 		"{history.id}|{index}"
 
+# The states of a router. In the browser, the history of the browser and the
+# session storage also keep the states, so they stay after a reload. In a
+# server process, only this object keeps them.
 export class History
 	def constructor router
 		router = router
-		store = session("router")
 		#states = []
-		cache = {}
+		cache = []
 		index = -1
 
-		let curr = global.history.state
-		let idx
-		if typeof curr == 'string'
-			let m = curr.split('|')
-			id = parseInt(m[0])
-			index = parseInt(m[1])
-			cache = store(id)
-		else
-			id = store.id = (store.id or 0) + 1
-			cache = store(id)
+		if $web$
+			store = session("router")
+			let curr = global.history.state
+			if typeof curr == 'string'
+				let m = curr.split('|')
+				id = parseInt(m[0])
+				index = parseInt(m[1])
+				cache = store(id)
+			else
+				id = store.id = (store.id or 0) + 1
+				cache = store(id)
 
 		if index == -1
 			# could break forward navigation for browser as well
@@ -109,7 +112,8 @@ export class History
 		cache[index] = state
 		#states[index] = state
 		#states.length = cache.length = Math.max(state.index + 1,0)
-		global.history[significant ? 'pushState' : 'replaceState'](String(state),title or null,state.path)
+		if $web$
+			global.history[significant ? 'pushState' : 'replaceState'](String(state),title or null,state.path)
 		return self
 
 	def replaceState state, title, url

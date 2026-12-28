@@ -26,9 +26,10 @@ def check name, cb
 
 # The modules in the browser bundle that `imba build` makes for an app with
 # the code `code`. A bundle that is not minified has a comment with the path
-# of each module, relative to the folder of the build.
+# of each module, relative to the real path of the build folder (on macOS,
+# `os.tmpdir()` is a symbolic link).
 def bundledFiles code
-	let dir = nfs.mkdtempSync(np.join(os.tmpdir!,'imba-adopt-'))
+	let dir = nfs.realpathSync(nfs.mkdtempSync(np.join(os.tmpdir!,'imba-adopt-')))
 	try
 		nfs.writeFileSync(np.join(dir,'app.imba'),code)
 		let env = Object.assign({},process.env,{IMBA_CACHEDIR: np.join(dir,'cache')})
@@ -58,6 +59,10 @@ def main
 		assert files.includes(CLAIM), 'the bundle has no claim functions of this Imba'
 		let states = files.filter(do $1.endsWith(np.join('src','imba','dom','claim-state.imba')))
 		assert.deepEqual states, [STATE]
+
+	await check "an import of imba/adopt without names gives the claim functions" do
+		let files = bundledFiles("import 'imba/adopt'\n\ntag app-root\n\t<self> <p> 'hello'\n\nimba.mount <app-root>\n")
+		assert files.includes(CLAIM), 'the bundle has no claim functions'
 
 	process.exit(1) if failed
 

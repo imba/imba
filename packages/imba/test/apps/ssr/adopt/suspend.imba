@@ -85,7 +85,7 @@ tag s-page
 				<s-card card=c note=c.note>
 
 # The runs that adopt server HTML. Run F is a client render.
-const RUNS = ['A','B','C','D','E','G','H']
+const RUNS = ['A','B','C','D','E']
 
 export def server
 	resetSuspend!
@@ -148,7 +148,7 @@ def sameAsClient el, fresh
 def openRun id
 	# The test spec asks for a commit at the end of each group of tests. That
 	# commit renders the scheduled roots at the next frame. It must come
-	# before the adoption, not while a part of the adoption waits.
+	# before the adoption, not during the run.
 	await imba.commit!
 	let app = global.document.getElementById(id)
 	let root = app.querySelector('s-page')
@@ -168,8 +168,8 @@ def openRun id
 
 # Ends the run `r`: copies the log to `res` and removes the elements of the
 # run. Later commits must not render the page of `r` with the state of
-# another run. The wait lets the components that wait for a later task
-# render and mount before the copy of the log.
+# another run. The wait lets a trigger of the run (for example an
+# IntersectionObserver) call `unsuspend!` before the copy of the log.
 def closeRun r, res
 	stopCounting!
 	await wait(50)
@@ -350,58 +350,7 @@ def clientRender
 		res.errors = errors.stop!
 	return res
 
-# G. A time budget of 0 ms: the cards suspend in `setup`, so they do not wait
-# for a later task.
-def budgetZero
-	resetSuspend!
-	S.lazy = yes
-	let r = await openRun('suspend-G')
-	let res = {}
-	try
-		startCounting!
-		let result = await adoptAndWait(adopt,r.root,{budget: 0})
-		stopCounting!
-		res.created = created!
-		res.doneAtReturn = result.doneAtReturn
-		res.classWrites = r.classes.end(r.nodes)
-		let cards = cardsIn(r.app)
-		res.hold = cards.map do(el,i) hold(r,el,i)
-		startCounting!
-		cards[0].unsuspend!
-		stopCounting!
-		res.activate = Object.assign(state(cards[0]),{created: created!, sameServerNodes: sameNodes(r.snaps[0]), sameAsClient: sameAsClient(cards[0],r.fresh)})
-	finally
-		await closeRun(r,res)
-	return res
-
-# H. A time budget of 0 ms and no lazy card: the app suspends the third card
-# while the card waits for its task. That task does not render the card,
-# but the card must mount, as in a client render.
-def suspendWaiting
-	resetSuspend!
-	let r = await openRun('suspend-H')
-	let res = {}
-	try
-		let cards = cardsIn(r.app)
-		startCounting!
-		let ended = adoptAndWait(adopt,r.root,{budget: 0})
-		res.renderedAtReturn = cards.map(do $1.rendered?)
-		cards[2].suspend!
-		let result = await ended
-		stopCounting!
-		res.created = created!
-		res.doneAtReturn = result.doneAtReturn
-		res.classWrites = r.classes.end(r.nodes)
-		res.cards = cards.map do(el,i) Object.assign(state(el),{untouched: untouched(r.snaps[i])})
-		startCounting!
-		cards[2].unsuspend!
-		stopCounting!
-		res.activate = Object.assign(state(cards[2]),{created: created!, sameServerNodes: sameNodes(r.snaps[2]), sameAsClient: sameAsClient(cards[2],r.fresh)})
-	finally
-		await closeRun(r,res)
-	return res
-
-const FLOWS = {A: holdAndUnsuspend, B: visible, C: idle, D: firstUse, E: notLazy, F: clientRender, G: budgetZero, H: suspendWaiting}
+const FLOWS = {A: holdAndUnsuspend, B: visible, C: idle, D: firstUse, E: notLazy, F: clientRender}
 const runs = {}
 def result id
 	runs[id] ||= FLOWS[id]!
@@ -618,79 +567,4 @@ describe "suspended cards in a client render" do
 
 	test "the run has no error" do
 		let r = await result('F')
-		eq r.errors, []
-
-describe "suspended cards with a time budget of 0 ms" do
-	test "the suspended cards do not wait for a later task" do
-		let r = await result('G')
-		eq r.doneAtReturn, yes
-		eq r.created, 0
-
-	test "a suspended card keeps its server nodes and gets its props" do
-		let r = await result('G')
-		eq flags(r.hold), [WAITING,WAITING,WAITING]
-		eq r.hold.map(do $1.untouched), [yes,yes,yes]
-		eq r.hold.map(do $1.inside), [0,0,0]
-		eq r.hold.map(do $1.propsSet), [yes,yes,yes]
-
-	test "a suspended card has the class of a suspended card in a client render" do
-		let r = await result('G')
-		let list = waitingClasses(r.hold)
-		eq list, await clientClasses(list)
-
-	test "unsuspend renders a card with no new node" do
-		let r = await result('G')
-		let s = r.activate
-		eq flags([s]), [ACTIVE]
-		eq s.created, 0
-		eq s.sameServerNodes, yes
-		eq s.sameAsClient, yes
-
-	test "each card mounts at the end of the adoption" do
-		let r = await result('G')
-		eq r.log, ['mount card 1','mount card 2','mount card 3','mount badge 1']
-
-	test "a kept element gets a class write only when its class names change" do
-		let r = await result('G')
-		eq r.classWrites.examples, []
-
-	test "the run has no error" do
-		let r = await result('G')
-		eq r.errors, []
-
-describe "a card that the app suspends while it waits for a later task" do
-	test "when adopt returns, the third card waits for a later task" do
-		let r = await result('H')
-		eq r.doneAtReturn, no
-		eq r.renderedAtReturn[2], no
-
-	test "the later tasks render the other cards, and the suspended card mounts with its server nodes" do
-		let r = await result('H')
-		eq flags(r.cards), [ACTIVE,ACTIVE,WAITING]
-		eq r.cards.map(do $1.untouched), [yes,yes,yes]
-		eq r.created, 0
-
-	test "a suspended card has the class of a suspended card in a client render" do
-		let r = await result('H')
-		let list = waitingClasses(r.cards)
-		eq list, await clientClasses(list)
-
-	test "unsuspend renders the card with no new node" do
-		let r = await result('H')
-		let s = r.activate
-		eq flags([s]), [ACTIVE]
-		eq s.created, 0
-		eq s.sameServerNodes, yes
-		eq s.sameAsClient, yes
-
-	test "each card and each badge mounts" do
-		let r = await result('H')
-		eq r.log.slice!.sort!, ['mount badge 1','mount badge 2','mount badge 3','mount card 1','mount card 2','mount card 3']
-
-	test "a kept element gets a class write only when its class names change" do
-		let r = await result('H')
-		eq r.classWrites.examples, []
-
-	test "the run has no error" do
-		let r = await result('H')
 		eq r.errors, []

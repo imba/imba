@@ -1,0 +1,1 @@
+An import of `imba/adopt` that names nothing (`import 'imba/adopt'`) now loads the adoption code and sets `imba.adopt`. Before, esbuild removed such an import, because the package file of Imba said that no module of the runtime has side effects.

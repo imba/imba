@@ -207,6 +207,45 @@ test 'null and undefined remove the attribute that a template writes with set$, 
 	el.render!
 	nullPathsHave(el,no)
 
+tag title-setter
+	set title value
+		setAttribute('data-title',value)
+
+tag dynamic-attrs
+	link = 'a'
+	rel = 'nofollow'
+	target = '_blank'
+
+	<self>
+		<{link}.link rel=rel target=target>
+		<{'td'}.cell colspan=2>
+		<{'input'}.input list='l'>
+		<{'div'}.plain translate='no' rel=rel>
+		<{'title-setter'}.comp title=rel>
+
+test 'a dynamic tag gives a name of the attribute table the rules of its element' do
+	let el = imba.mount <dynamic-attrs>
+	let link = el.querySelector('.link')
+	eq link.getAttribute('rel'), 'nofollow'
+	eq link.getAttribute('target'), '_blank'
+	# The tag extension of td above has a setter `colSpan`. The name `colspan` still writes the attribute.
+	eq el.querySelector('.cell').getAttribute('colspan'), '2'
+	eq el.querySelector('.input').getAttribute('list'), 'l'
+	# A div has no IDL property `rel`, so the name stays a property.
+	let plain = el.querySelector('.plain')
+	eq plain.getAttribute('translate'), 'no'
+	eq plain.rel, 'nofollow'
+	eq plain.hasAttribute('rel'), no
+	# An element of a tag class gets the property, as on a static tag, so the setter of the class runs.
+	let comp = el.querySelector('.comp')
+	eq comp.getAttribute('data-title'), 'nofollow'
+	eq comp.hasAttribute('title'), no
+	el.rel = null
+	el.target = undefined
+	el.render!
+	eq link.hasAttribute('rel'), no
+	eq link.hasAttribute('target'), no
+
 let optionalSetterCalls = []
 
 extend tag element

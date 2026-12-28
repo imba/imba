@@ -1,0 +1,1 @@
+A dotted flag of the `imba` command now sets the value `false`, `null` or `undefined` when the flag gives it, for example `--nodeweb.splitting false`. Before, the flag set the text `"false"`, which counts as on. So `--nodeweb.splitting false` did not turn off the chunks that `imbaconfig.json` turned on.

@@ -27,6 +27,8 @@ def activateSelectionHandler
 
 extend class Element
 	def on$selection mods, context, handler,o
-		activateSelectionHandler()
+		# The server DOM sends no events, so a server render adds no listener
+		# to the document.
+		activateSelectionHandler() if $web$
 		self.addEventListener('selection',handler,o)
 		return handler

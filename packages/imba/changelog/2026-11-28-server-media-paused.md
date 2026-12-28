@@ -1,0 +1,1 @@
+A media element (`<video>` or `<audio>`) of the server DOM is now paused, as in the browser before it plays. Before, `paused` was undefined on the server, so a view that shows a play button for a paused video rendered other classes on the server than in the browser.

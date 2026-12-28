@@ -1,0 +1,1 @@
+Server nodes now give `isConnected`, as in the browser. A node is connected when its root is a document. The server document holds no nodes, so a server node gives `false`, as a browser node outside the document does. Before, `isConnected` was `undefined`.

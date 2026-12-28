@@ -1,0 +1,3 @@
+The server DOM now converts values to text as the browser does. Before, `innerText`, `innerHTML` and the `data` of a text node or comment gave an empty text for `undefined`, but the browser gives the text "undefined". `innerHTML` gave an empty text for `0` and `false`. The `textContent` of a text node gave "null" for `null`, but the browser gives an empty text, and the value was not always a string. `document.createTextNode`, `document.createComment` and the `Text` and `Comment` constructors gave an empty text for `null`, but the browser gives "null".
+
+The HTML of Imba templates does not change.

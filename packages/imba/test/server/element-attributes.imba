@@ -126,6 +126,77 @@ check "an empty style attribute is an attribute, also after code reads style" do
 	assert.equal el.hasAttribute('style'), no
 	assert.equal String(el), '<div></div>'
 
+check "getAttributeNames gives the names in the order in which code added them" do
+	assert.deepEqual (<div#main.a.b title="t" data-k="v">).getAttributeNames!, ['class','id','title','data-k']
+	let on = yes
+	assert.deepEqual (<div title="t" .on=on data-k="v">).getAttributeNames!, ['title','data-k','class']
+	assert.deepEqual (<svg viewBox="0 0 1 1">).getAttributeNames!, ['viewBox']
+	let el = <div>
+	el.setAttribute('title','t')
+	el.className = 'x'
+	el.setAttribute('data-k','v')
+	assert.deepEqual el.getAttributeNames!, ['title','class','data-k']
+	el.removeAttribute('data-k')
+	assert.deepEqual el.getAttributeNames!, ['title','class']
+	el.setAttribute('data-k','v')
+	el.removeAttribute('title')
+	el.setAttribute('title','u')
+	assert.deepEqual el.getAttributeNames!, ['class','data-k','title']
+	el.classList.remove('x')
+	el.setAttribute('lang','en')
+	el.classList.add('z')
+	assert.deepEqual el.getAttributeNames!, ['class','data-k','title','lang']
+	el.removeAttribute('class')
+	el.classList.add('y')
+	assert.deepEqual el.getAttributeNames!, ['data-k','title','lang','class']
+	let styled = <div>
+	styled.setAttribute('a','1')
+	styled.style.color = 'red'
+	styled.setAttribute('b','2')
+	assert.deepEqual styled.getAttributeNames!, ['a','b','style']
+	# The server writes no empty class attribute, and no style attribute when
+	# the declarations are empty. So these attributes are absent. Chromium
+	# keeps them with an empty value.
+	styled.style.removeProperty('color')
+	assert.deepEqual styled.getAttributeNames!, ['a','b']
+	styled.className = ''
+	assert.deepEqual styled.getAttributeNames!, ['a','b']
+	# A style attribute that code sets is an attribute, also when it is empty.
+	styled.setAttribute('style','')
+	assert.deepEqual styled.getAttributeNames!, ['a','b','style']
+
+check "hasAttributes gives yes if the element has an attribute" do
+	assert.strictEqual (<div>).hasAttributes!, no
+	assert.strictEqual (<div.a>).hasAttributes!, yes
+	assert.strictEqual (<div title='t'>).hasAttributes!, yes
+	let el = <div>
+	el.style.color = 'red'
+	assert.strictEqual el.hasAttributes!, yes
+
+check "toggleAttribute adds an attribute with an empty value, or removes it" do
+	let el = <div title="t">
+	assert.strictEqual el.toggleAttribute('hidden'), yes
+	assert.strictEqual el.getAttribute('hidden'), ''
+	assert.strictEqual el.toggleAttribute('HIDDEN'), no
+	assert.equal el.hasAttribute('hidden'), no
+	assert.deepEqual [el.toggleAttribute('x',yes),el.toggleAttribute('x',yes)], [yes,yes]
+	assert.deepEqual [el.toggleAttribute('x',no),el.toggleAttribute('x',no)], [no,no]
+	assert.deepEqual [el.toggleAttribute('y',0),el.toggleAttribute('w',null),el.hasAttribute('y')], [no,no,no]
+	assert.deepEqual [el.toggleAttribute('z',undefined),el.toggleAttribute('z',null)], [yes,no]
+	assert.deepEqual [el.toggleAttribute('title',yes),el.getAttribute('title')], [yes,'t']
+	assert.equal String(el), '<div title="t"></div>'
+	assert.equal throws(do el.toggleAttribute('a b',no)), 'InvalidCharacterError'
+	let flagged = <div.a>
+	assert.deepEqual [flagged.toggleAttribute('class'),flagged.className], [no,'']
+	let svg = <svg>
+	assert.strictEqual svg.toggleAttribute('viewBox'), yes
+	assert.deepEqual svg.getAttributeNames!, ['viewBox']
+	let select = <select>
+		<option value='a'> 'A'
+		<option value='b'> 'B'
+	select.options[1].toggleAttribute('selected')
+	assert.equal select.selectedIndex, 1
+
 check "dataset gives the data attributes with camelCase keys" do
 	let el = <div>
 	el.dataset.fooBar = 1

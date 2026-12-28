@@ -92,6 +92,10 @@ The `imba` command is globally available and can be thought of as `node` on ster
 
     Start node with the inspector enabled so you can attach a debugger.
 
+-   `--platform [platform]`
+
+    Platform for the script. Defaults to `node`. `nodeweb` runs browser code on node with the server DOM of Imba (see [Server Rendering](/docs/server-rendering)).
+
 -   `--skipReloadingFor [glob]`
 
     While watching, skip reloading server code when files matching these globs change.
@@ -102,7 +106,7 @@ The `imba build` command takes care of building your project for production. It 
 
 -   `--platform [platform]`
 
-    Platform for the entry. Defaults to `browser`.
+    Platform for the entry. Defaults to `browser`. `nodeweb` builds browser code that runs on node with the server DOM of Imba (see [Server Rendering](/docs/server-rendering)).
 
 ## imba serve _&#91;options&#93; entry.imba | entry.html_ [cli] [ultable] [h2]
 

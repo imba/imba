@@ -1,0 +1,1 @@
+`document.flags` on the server is now the flags of an html element, as in the browser, where it gives the flags of `document.documentElement`. Before, `document.flags.sync` stopped with a `TypeError`. The document of each server render has its own flags.
