@@ -1,0 +1,1 @@
+Imba generates TypeScript faster for long chains of simple method calls such as `cmd.option("a").option("b").option("c")`. Before, each call could double the work of generating the code to its left. Imba now skips repeated work on these chains and keeps the same source positions for editor tools.

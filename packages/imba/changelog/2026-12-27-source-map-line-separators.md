@@ -1,0 +1,1 @@
+A string containing a literal Unicode line separator (`U+2028`) or paragraph separator (`U+2029`) no longer causes the compiler to hang when it generates source maps. This also fixes the same hang in the TypeScript tooling.
