@@ -222,17 +222,17 @@ var grammar = {
 		o('IMPORT { } FROM String',function() {
 			return new ImportDeclaration(A1,null,A5);
 		}),
-		o('IMPORT { ImportSpecifierList } FROM String',function() {
-			return new ImportDeclaration(A1,[A3],A6);
+		o('IMPORT { ImportSpecifierList OptComma } FROM String',function() {
+			return new ImportDeclaration(A1,[A3],A7);
 		}),
-		o('IMPORT TYPEIMPORT { ImportSpecifierList } FROM String',function() {
-			return new ImportTypeDeclaration(A1,[A4],A7);
+		o('IMPORT TYPEIMPORT { ImportSpecifierList OptComma } FROM String',function() {
+			return new ImportTypeDeclaration(A1,[A4],A8);
 		}),
 		o('IMPORT ImportDefaultSpecifier IMPORT_COMMA ImportNamespaceSpecifier FROM String',function() {
 			return new ImportDeclaration(A1,[A2,A4],A6);
 		}),
-		o('IMPORT ImportDefaultSpecifier IMPORT_COMMA { ImportSpecifierList } FROM String',function() {
-			return new ImportDeclaration(A1,[A2,A5],A8);
+		o('IMPORT ImportDefaultSpecifier IMPORT_COMMA { ImportSpecifierList OptComma } FROM String',function() {
+			return new ImportDeclaration(A1,[A2,A5],A9);
 		})
 	],
 	
