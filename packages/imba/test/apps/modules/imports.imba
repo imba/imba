@@ -126,6 +126,12 @@ describe 'multi-line specifier lists' do
 		eq revealed, 'hidden'
 		eq (new Point).sum, 0
 
+	test 'an indented import cannot take a second comma after the outdent' do
+		let js = compile("\timport \{\n\t\ta,\n\t\} from './a'")
+		assert js.includes("import \{a\} from './a'")
+		let res = imbac.compile("\timport \{\n\t\ta,\n\t,\} from './a'", sourcePath: 'snippet.imba', platform: 'browser')
+		eq res.errors.length, 1
+
 	test 'several specifiers per line' do
 		eq typeof counter, 'number'
 		eq typeof bump, 'function'
