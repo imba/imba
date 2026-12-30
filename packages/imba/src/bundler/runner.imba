@@ -1,8 +1,19 @@
 import cluster from 'cluster'
 import np from 'node:path'
+import os from 'node:os'
 import cp from 'child_process'
 import Component from './component'
 import {Logger} from '../utils/logger'
+
+# Ends this process the way its program ended: with the same exit code, or
+# with the same signal.
+def exit-as code, signal
+	return process.exit(code) unless signal
+	process.removeAllListeners(signal)
+	# Earlier exit listeners remove the temporary output folder. The signal
+	# ends the process at once, so it comes after them.
+	process.once('exit') do process.kill(process.pid,signal)
+	process.exit(128 + os.constants.signals[signal])
 
 class WorkerInstance
 	runner = null
@@ -84,7 +95,7 @@ class WorkerInstance
 						process.exit(0)
 					fork.kill('SIGINT')
 
-			fork.on('exit') do(code)
+			fork.on('exit') do(code,signal)
 				current = null
 
 				if o.watch and !#exit
@@ -92,7 +103,7 @@ class WorkerInstance
 						#reload = no
 						start!
 				else
-					process.exit(code)
+					exit-as(code,signal)
 
 			current = fork
 			return fork
