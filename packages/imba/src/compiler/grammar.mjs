@@ -222,16 +222,16 @@ var grammar = {
 		o('IMPORT { } FROM String',function() {
 			return new ImportDeclaration(A1,null,A5);
 		}),
-		o('IMPORT { ImportSpecifierList } FROM String',function() {
+		o('IMPORT { NamedImports } FROM String',function() {
 			return new ImportDeclaration(A1,[A3],A6);
 		}),
-		o('IMPORT TYPEIMPORT { ImportSpecifierList } FROM String',function() {
+		o('IMPORT TYPEIMPORT { NamedImports } FROM String',function() {
 			return new ImportTypeDeclaration(A1,[A4],A7);
 		}),
 		o('IMPORT ImportDefaultSpecifier IMPORT_COMMA ImportNamespaceSpecifier FROM String',function() {
 			return new ImportDeclaration(A1,[A2,A4],A6);
 		}),
-		o('IMPORT ImportDefaultSpecifier IMPORT_COMMA { ImportSpecifierList } FROM String',function() {
+		o('IMPORT ImportDefaultSpecifier IMPORT_COMMA { NamedImports } FROM String',function() {
 			return new ImportDeclaration(A1,[A2,A5],A8);
 		})
 	],
@@ -245,12 +245,33 @@ var grammar = {
 	],
 	
 	ImportSpecifierList: [
+		o('InlineImports'),
+		o('MultilineImports')
+	],
+
+	// Only inline imports can take a comma here. Indented lists already
+	// consume their trailing comma before the outdent.
+	NamedImports: [
+		o('ImportSpecifierList'),
+		o('InlineImports ,')
+	],
+
+	ImportListPrefix: [
+		o('NamedImports'),
+		o('MultilineImports ,')
+	],
+
+	InlineImports: [
 		o('ImportSpecifier',function() { return new ESMSpecifierList([]).add(A1); }),
-		o('ImportSpecifierList , ImportSpecifier',function() { return A1.add(A3); }),
-		o('ImportSpecifierList OptComma TERMINATOR ImportSpecifier',function() { return A1.add(A4); }),
-		o('INDENT ImportSpecifierList OptComma OUTDENT',function() { return A2; }),
-		o('INDENT ImportSpecifierList OptComma TERMINATOR OUTDENT',function() { return A2; }),
-		o('ImportSpecifierList OptComma INDENT ImportSpecifierList OptComma OUTDENT',function() { return A1.concat(A4); })
+		o('InlineImports , ImportSpecifier',function() { return A1.add(A3); })
+	],
+
+	MultilineImports: [
+		o('MultilineImports , ImportSpecifier',function() { return A1.add(A3); }),
+		o('ImportListPrefix TERMINATOR ImportSpecifier',function() { return A1.add(A3); }),
+		o('INDENT ImportListPrefix OUTDENT',function() { return A2; }),
+		o('INDENT ImportListPrefix TERMINATOR OUTDENT',function() { return A2; }),
+		o('ImportListPrefix INDENT ImportListPrefix OUTDENT',function() { return A1.concat(A3); })
 	],
 	
 	ImportSpecifier: [

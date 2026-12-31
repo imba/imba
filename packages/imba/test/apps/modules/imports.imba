@@ -96,6 +96,25 @@ describe 'named imports' do
 		set-local-two(2)
 		eq local-two, 2
 
+describe 'trailing commas in single-line imports' do
+
+	test 'one named binding' do
+		let js = compile("import \{a,\} from './a'")
+		assert js.includes("import \{a\} from './a'")
+
+	test 'a default binding and a list ending in an alias' do
+		let js = compile("import main, \{a, b as c,\} from './a'")
+		assert js.includes("import main,\{a,b as c\} from './a'")
+
+	test 'type imports are still erased' do
+		let js = compile("import type \{A,\} from 'types-pkg'\nlet x\\A = 1")
+		assert !js.includes('types-pkg')
+		assert js.includes('let x = 1')
+
+	test 'two commas between bindings are invalid' do
+		let res = imbac.compile("import \{a,,b\} from './a'", sourcePath: 'snippet.imba', platform: 'browser')
+		eq res.errors.length, 1
+
 describe 'multi-line specifier lists' do
 
 	test 'one specifier per line' do
@@ -106,6 +125,12 @@ describe 'multi-line specifier lists' do
 	test 'with trailing commas' do
 		eq revealed, 'hidden'
 		eq (new Point).sum, 0
+
+	test 'an indented import cannot take a second comma after the outdent' do
+		let js = compile("\timport \{\n\t\ta,\n\t\} from './a'")
+		assert js.includes("import \{a\} from './a'")
+		let res = imbac.compile("\timport \{\n\t\ta,\n\t,\} from './a'", sourcePath: 'snippet.imba', platform: 'browser')
+		eq res.errors.length, 1
 
 	test 'several specifiers per line' do
 		eq typeof counter, 'number'
